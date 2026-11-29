@@ -284,3 +284,35 @@ def test_map_releases_rejects_malformed_geoserver_refs(monkeypatch, value):
     ])
     with pytest.raises(data_sources.DataSourceError, match="GeoServer references"):
         data_sources.fetch_map_releases()
+
+
+def test_map_admin1_supports_documented_map_shapefile_attributes(monkeypatch):
+    payload = {"type": "FeatureCollection", "features": [
+        {"properties": {"iso": "EGY", "id_1": 11, "name_1": "Cairo", "name_0": "Egypt", "admn_level": 1}},
+        {"properties": {"iso": "EGY", "id_1": 12, "name_1": "Alexandria", "name_0": "Egypt", "admn_level": 1}},
+        {"properties": {"iso": "KEN", "id_1": 13, "name_1": "Nairobi", "name_0": "Kenya", "admn_level": 1}},
+        {"properties": {"iso": "EGY", "id_1": 14, "name_1": "District", "name_0": "Egypt", "admn_level": 2}},
+    ]}
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: payload)
+    rows = data_sources.fetch_map_admin1("EGY", "2023_mg_5k")
+    assert [row["name"] for row in rows] == ["Alexandria", "Cairo"]
+    assert all(row["country"] == "Egypt" and row["iso3"] == "EGY" for row in rows)
+
+
+def test_map_admin1_supports_normalized_aliases_and_empty_catalogue(monkeypatch):
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: [{"properties": {"iso3": "EGY", "admin1_id": "A1", "admin1_name": "Cairo"}}])
+    assert data_sources.fetch_map_admin1("EGY", "2023_mg_5k")[0]["id"] == "A1"
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: [])
+    assert data_sources.fetch_map_admin1("EGY", "2023_mg_5k") == []
+
+
+def test_map_admin1_rejects_unrecognized_catalogue_schema(monkeypatch):
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: [{"properties": {"label": "Egypt"}}])
+    with pytest.raises(data_sources.DataSourceError, match="missing a recognized ISO3"):
+        data_sources.fetch_map_admin1("EGY", "2023_mg_5k")
+
+
+def test_map_admin1_rejects_missing_matching_unit_metadata(monkeypatch):
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: [{"iso": "EGY", "id_1": None, "name_1": "Cairo"}])
+    with pytest.raises(data_sources.DataSourceError, match="missing an administrative ID or name"):
+        data_sources.fetch_map_admin1("EGY", "2023_mg_5k")
