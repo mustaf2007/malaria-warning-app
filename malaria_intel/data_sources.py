@@ -956,9 +956,19 @@ def fetch_map_series(metric: str, version: str, geography_level: str = "admin0",
         raise ValueError("Invalid administrative-unit ID.")
     params = {"version": version, "iso3": iso3} if iso3 else {"version": version, "adminUnitId": admin_unit_id}
     url = f"{MAP_BASE}/trends/{'malaria' if MAP_METRICS[metric]['group'] == 'Burden' else 'interventions'}/{metric}/{geography_level}/{stat}"
-    payload = _get_json(url, params)
+    request_filter = f"iso3={iso3}" if iso3 else f"adminUnitId={admin_unit_id}"
+    try:
+        payload = _get_map_json(url, params)
+    except DataSourceError as exc:
+        raise DataSourceError(
+            f"MAP Trends request failed (release={version}, metric={metric}, "
+            f"geography={geography_level}, statistic={stat}, {request_filter}): {exc}"
+        ) from exc
     if not isinstance(payload, dict) or "dimension" not in payload or "value" not in payload:
-        raise DataSourceError("MAP Trends API returned an unexpected JSON-stat response.")
+        raise DataSourceError(
+            f"MAP Trends API returned an unexpected JSON-stat response "
+            f"(release={version}, metric={metric}, geography={geography_level}, {request_filter})."
+        )
     rows = _jsonstat_rows(payload, geography_level, metric, stat, url)
     for row in rows:
         row["source_url"] = f"{url}?version={version}&" + (f"iso3={iso3}" if iso3 else f"adminUnitId={admin_unit_id}")
