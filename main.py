@@ -618,7 +618,8 @@ elif nav == "Reports & Downloads":
         africa_years = pd.to_numeric(raw["year"], errors="coerce").dropna()
         if africa_years.empty:
             st.warning("No usable reference years are available for the continental report.")
-        else:            africa_min, africa_max = int(africa_years.min()), int(africa_years.max())
+        else:
+            africa_min, africa_max = int(africa_years.min()), int(africa_years.max())
             africa_start = max(africa_min, min(int(year_range[0]), africa_max))
             africa_end = max(africa_start, min(int(year_range[1]), africa_max))
             africa_period = st.slider(
