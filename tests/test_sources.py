@@ -191,3 +191,91 @@ def test_map_admin1_feature_detail_flags_wrong_country_and_missing_metadata():
     assert "ISO3 does not match requested country" in detail["issues"]
     assert "missing administrative identifier" in detail["issues"]
     assert "missing administrative name" in detail["issues"]
+
+
+def test_map_admin1_version_coverage_paginates_and_reports_wfs_counts(monkeypatch):
+    class FakeWFSResponse:
+        def __init__(self, content=None, payload=None):
+            self.content = content
+            self.payload = payload
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self.payload
+
+    capabilities = b"""<WFS_Capabilities xmlns='http://www.opengis.net/wfs/2.0'><FeatureTypeList>
+      <FeatureType><Name>Admin_Units:2023_mg_5k_Global_Admin_1</Name></FeatureType>
+    </FeatureTypeList></WFS_Capabilities>"""
+    calls = []
+
+    def feature(name):
+        return {
+            "type": "Feature",
+            "properties": {"iso": "EGY", "id_1": name, "name_1": f"Unit {name}", "admn_level": 1},
+            "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [31, 29]]]},
+        }
+
+    def fake_get(url, params=None, **kwargs):
+        if params["request"] == "GetCapabilities":
+            return FakeWFSResponse(content=capabilities)
+        calls.append(params)
+        if params["startIndex"] == 0:
+            return FakeWFSResponse(payload={
+                "type": "FeatureCollection", "numberMatched": 501, "numberReturned": 500,
+                "features": [feature(index) for index in range(500)],
+            })
+        return FakeWFSResponse(payload={
+            "type": "FeatureCollection", "numberMatched": 501, "numberReturned": 1,
+            "features": [feature(500)],
+        })
+
+    monkeypatch.setattr(data_sources.requests, "get", fake_get)
+    result = data_sources.fetch_map_admin1_version_coverage("EGY", "2023_mg_5k")
+    row = result["current_version_result"]
+
+    assert len(calls) == 2
+    assert [call["startIndex"] for call in calls] == [0, 500]
+    assert all(call["count"] == 500 for call in calls)
+    assert row["features_returned"] == 501
+    assert row["features_matched"] == 501
+    assert row["pages_retrieved"] == 2
+    assert row["pagination_complete"] is True
+    assert row["feature_quality"] == "basic feature checks passed"
+
+
+def test_map_admin1_version_coverage_flags_incomplete_wfs_result(monkeypatch):
+    class FakeWFSResponse:
+        def __init__(self, content=None, payload=None):
+            self.content = content
+            self.payload = payload
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self.payload
+
+    capabilities = b"""<WFS_Capabilities xmlns='http://www.opengis.net/wfs/2.0'><FeatureTypeList>
+      <FeatureType><Name>Admin_Units:2023_mg_5k_Global_Admin_1</Name></FeatureType>
+    </FeatureTypeList></WFS_Capabilities>"""
+
+    def fake_get(url, params=None, **kwargs):
+        if params["request"] == "GetCapabilities":
+            return FakeWFSResponse(content=capabilities)
+        return FakeWFSResponse(payload={
+            "type": "FeatureCollection", "numberMatched": 2, "numberReturned": 1,
+            "features": [{
+                "type": "Feature",
+                "properties": {"iso": "EGY", "id_1": 1, "name_1": "Unit 1"},
+                "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [31, 29]]]},
+            }],
+        })
+
+    monkeypatch.setattr(data_sources.requests, "get", fake_get)
+    result = data_sources.fetch_map_admin1_version_coverage("EGY", "2023_mg_5k")
+    row = result["current_version_result"]
+
+    assert row["features_returned"] == 1
+    assert row["features_matched"] == 2
+    assert row["pagination_complete"] is False
+    assert "Fewer features were retrieved" in row["pagination_note"]
+    assert row["feature_details"][0]["admin_level_verified"] is False
+    assert row["feature_details"][0]["admin_level_note"] is not None
