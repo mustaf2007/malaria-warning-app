@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import requests
+import pandas as pd
 
 API_BASE = "https://www.geoboundaries.org/api/current/gbOpen"
 ALLOWED_DOWNLOAD_HOSTS = {"www.geoboundaries.org", "geoboundaries.org", "github.com", "raw.githubusercontent.com"}
