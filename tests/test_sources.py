@@ -211,7 +211,7 @@ def test_map_admin1_version_coverage_paginates_and_reports_wfs_counts(monkeypatc
     def feature(name):
         return {
             "type": "Feature",
-            "properties": {"iso": "EGY", "id_1": name, "name_1": f"Unit {name}", "admn_level": 1},
+            "properties": {"iso": "EGY", "id_1": name + 1, "name_1": f"Unit {name + 1}", "admn_level": 1},
             "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 29]]]},
         }
 
