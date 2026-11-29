@@ -180,7 +180,7 @@ def test_join_admin1_estimates_excludes_duplicate_boundary_names():
     assert result["matched_units"] == 0
     assert result["rows"] == []
     assert result["unmatched_map_names"] == ["Central"]
-    assert result["unmatched_boundary_names"] == []
+    assert result["unmatched_boundary_names"] == ["Central", "Central"]
 
 
 def test_join_admin1_estimates_excludes_non_finite_values():
