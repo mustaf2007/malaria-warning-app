@@ -279,3 +279,83 @@ def test_map_admin1_version_coverage_flags_incomplete_wfs_result(monkeypatch):
     assert "Fewer features were retrieved" in row["pagination_note"]
     assert row["feature_details"][0]["admin_level_verified"] is False
     assert row["feature_details"][0]["admin_level_note"] is not None
+
+
+def test_map_admin1_version_coverage_falls_back_when_geo_server_rejects_paging(monkeypatch):
+    class FakeResponse:
+        def __init__(self, payload=None, content=None, status=200, text=""):
+            self.payload = payload
+            self.content = content
+            self.status_code = status
+            self.text = text
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                error = data_sources.requests.HTTPError(f"{self.status_code} Client Error")
+                error.response = self
+                raise error
+        def json(self):
+            return self.payload
+
+    capabilities = b"""<WFS_Capabilities xmlns='http://www.opengis.net/wfs/2.0'><FeatureTypeList>
+      <FeatureType><Name>Admin_Units:202403_Global_Admin_1</Name></FeatureType>
+    </FeatureTypeList></WFS_Capabilities>"""
+    calls = []
+
+    def fake_get(url, params=None, **kwargs):
+        calls.append(params)
+        if params["request"] == "GetCapabilities":
+            return FakeResponse(content=capabilities)
+        if "count" in params:
+            return FakeResponse(status=400, text="Paging is not enabled for this layer")
+        feature = {
+            "type": "Feature",
+            "properties": {"iso": "EGY", "id_1": 1, "name_1": "Test governorate", "admn_level": 1},
+            "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [31, 29]]]},
+        }
+        return FakeResponse(payload={
+            "type": "FeatureCollection", "numberMatched": 1, "numberReturned": 1,
+            "features": [feature],
+        })
+
+    monkeypatch.setattr(data_sources.requests, "get", fake_get)
+    result = data_sources.fetch_map_admin1_version_coverage("EGY", "202403")
+    row = result["current_version_result"]
+
+    assert len(calls) == 3
+    assert "count" in calls[1] and "startIndex" in calls[1]
+    assert "count" not in calls[2] and "startIndex" not in calls[2]
+    assert row["status"] == "available"
+    assert row["features_returned"] == 1
+    assert row["features_matched"] == 1
+    assert row["pagination_complete"] is True
+    assert "retried without paging" in row["pagination_note"]
+
+
+def test_map_admin1_version_coverage_exposes_http_error_body(monkeypatch):
+    capabilities = b"""<WFS_Capabilities xmlns='http://www.opengis.net/wfs/2.0'><FeatureTypeList>
+      <FeatureType><Name>Admin_Units:202403_Global_Admin_1</Name></FeatureType>
+    </FeatureTypeList></WFS_Capabilities>"""
+
+    class FakeResponse:
+        content = capabilities
+        status_code = 400
+        text = "Invalid parameter: startIndex"
+        def raise_for_status(self):
+            error = data_sources.requests.HTTPError("400 Client Error")
+            error.response = self
+            raise error
+
+    def fake_get(url, params=None, **kwargs):
+        if params["request"] == "GetCapabilities":
+            return type("Capabilities", (), {
+                "content": capabilities,
+                "raise_for_status": lambda self: None,
+            })()
+        return FakeResponse()
+
+    monkeypatch.setattr(data_sources.requests, "get", fake_get)
+    result = data_sources.fetch_map_admin1_version_coverage("EGY", "202403")
+    row = result["current_version_result"]
+
+    assert row["status"] == "unavailable"
+    assert "Invalid parameter: startIndex" in row["error"]
