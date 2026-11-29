@@ -316,3 +316,47 @@ def test_map_admin1_rejects_missing_matching_unit_metadata(monkeypatch):
     monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: [{"iso": "EGY", "id_1": None, "name_1": "Cairo"}])
     with pytest.raises(data_sources.DataSourceError, match="missing an administrative ID or name"):
         data_sources.fetch_map_admin1("EGY", "2023_mg_5k")
+
+
+def test_map_admin1_reports_catalogue_diagnostics_for_country_coverage(monkeypatch):
+    payload = {"type": "FeatureCollection", "features": [
+        {"properties": {"iso": "EGY", "id_1": 11, "name_1": "Cairo", "admn_level": 1}},
+        {"properties": {"iso": "EGY", "id_1": 12, "name_1": "Egypt region", "admn_level": 0}},
+        {"properties": {"iso": "KEN", "id_1": 13, "name_1": "Nairobi", "admn_level": 1}},
+    ]}
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: payload)
+    diagnostics = {}
+    rows = data_sources.fetch_map_admin1("EGY", "2023_mg_5k", diagnostics=diagnostics)
+
+    assert [row["name"] for row in rows] == ["Cairo"]
+    assert diagnostics == {
+        "boundary_version": "2023_mg_5k",
+        "catalogue_record_count": 3,
+        "property_keys": ["admn_level", "id_1", "iso", "name_1"],
+        "iso3_values": ["EGY", "KEN"],
+        "target_iso3": "EGY",
+        "matching_country_records": 2,
+        "matching_admin1_records": 1,
+        "returned_admin1_units": 1,
+    }
+
+
+def test_map_admin1_reports_zero_country_matches(monkeypatch):
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: [
+        {"properties": {"iso": "KEN", "id_1": 13, "name_1": "Nairobi", "admn_level": 1}}
+    ])
+    diagnostics = {}
+    rows = data_sources.fetch_map_admin1("EGY", "2023_mg_5k", diagnostics=diagnostics)
+
+    assert rows == []
+    assert diagnostics["catalogue_record_count"] == 1
+    assert diagnostics["iso3_values"] == ["KEN"]
+    assert diagnostics["matching_country_records"] == 0
+    assert diagnostics["returned_admin1_units"] == 0
+
+
+def test_map_admin1_diagnostics_are_optional(monkeypatch):
+    monkeypatch.setattr(data_sources, "_get_json", lambda *args, **kwargs: [
+        {"properties": {"iso": "EGY", "id_1": 11, "name_1": "Cairo", "admn_level": 1}}
+    ])
+    assert data_sources.fetch_map_admin1("EGY", "2023_mg_5k")[0]["name"] == "Cairo"
