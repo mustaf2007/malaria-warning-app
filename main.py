@@ -599,7 +599,8 @@ elif nav == "Reports & Downloads":
                     "application/pdf", use_container_width=True,
                 )
         st.divider()
-        st.markdown("#### Africa-wide annual intelligence report")        st.caption("Compare country coverage and annual regional patterns across selected indicators. Regional medians are unweighted and are not continental totals or population-weighted rates.")
+        st.markdown("#### Africa-wide annual intelligence report")
+        st.caption("Compare country coverage and annual regional patterns across selected indicators. Regional medians are unweighted and are not continental totals or population-weighted rates.")
         africa_indicator_options = sorted(raw["indicator_code"].dropna().astype(str).unique())
         default_africa_indicators = [
             code for code in ["SH.MLR.INCD.P3", "SH.STA.MALR", "OWID:estimated-number-of-malaria-cases", "OWID:number-of-deaths-from-malaria-ghe"]
