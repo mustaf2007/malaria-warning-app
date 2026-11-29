@@ -339,7 +339,7 @@ def fetch_map_releases() -> list[dict[str, Any]]:
     return releases
 
 
-def fetch_map_admin1(country_iso3: str, admin_version: str) -> list[dict[str, str]]:
+def fetch_map_admin1(country_iso3: str, admin_version: str, diagnostics: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Resolve admin-1 IDs across MAP catalogue attribute schemas.
 
     MAP shapefile attributes document iso, id_1 and name_1; API responses
@@ -366,6 +366,10 @@ def fetch_map_admin1(country_iso3: str, admin_version: str) -> list[dict[str, st
 
     target_iso3 = country_iso3.upper()
     output = []
+    property_keys: set[str] = set()
+    iso_values: set[str] = set()
+    matching_country_records = 0
+    matching_admin1_records = 0
     iso_fields = ("iso3", "ISO3", "iso", "ISO", "country_id", "countryISO3")
     id_fields = ("id", "ID", "id_1", "admin1_id", "admin1Id", "gaul_code")
     name_fields = ("name", "NAME_1", "name_1", "admin1Name", "admin1_name")
@@ -373,20 +377,36 @@ def fetch_map_admin1(country_iso3: str, admin_version: str) -> list[dict[str, st
         props = item.get("properties", item)
         if not isinstance(props, dict):
             raise DataSourceError("MAP administrative-unit catalogue contains malformed feature properties.")
+        property_keys.update(str(key) for key in props)
         raw_iso3 = next((props.get(key) for key in iso_fields if props.get(key) not in (None, "")), None)
         if raw_iso3 is None:
             raise DataSourceError("MAP administrative-unit catalogue is missing a recognized ISO3 attribute.")
         iso3 = str(raw_iso3).strip().upper()
+        if iso3:
+            iso_values.add(iso3)
         if iso3 != target_iso3:
             continue
+        matching_country_records += 1
+        if props.get("admn_level") not in (None, "", 1, "1"):
+            continue
+        matching_admin1_records += 1
         raw_id = next((props.get(key) for key in id_fields if props.get(key) not in (None, "")), None)
         raw_name = next((props.get(key) for key in name_fields if props.get(key) not in (None, "")), None)
         if raw_id is None or raw_name is None:
             raise DataSourceError(f"MAP admin-1 catalogue records for {target_iso3} are missing an administrative ID or name.")
-        if props.get("admn_level") not in (None, "", 1, "1"):
-            continue
         country_name = next((props.get(key) for key in ("countryName", "country", "name_0", "name0") if props.get(key) not in (None, "")), target_iso3)
         output.append({"id": str(raw_id), "name": str(raw_name), "country": str(country_name), "iso3": iso3})
+    if diagnostics is not None:
+        diagnostics.update({
+            "boundary_version": admin_version,
+            "catalogue_record_count": len(records),
+            "property_keys": sorted(property_keys),
+            "iso3_values": sorted(iso_values),
+            "target_iso3": target_iso3,
+            "matching_country_records": matching_country_records,
+            "matching_admin1_records": matching_admin1_records,
+            "returned_admin1_units": len(output),
+        })
     return sorted(output, key=lambda item: item["name"])
 
 def _jsonstat_rows(payload: dict[str, Any], geography_level: str, metric: str, stat: str, source_url: str) -> list[dict[str, Any]]:
