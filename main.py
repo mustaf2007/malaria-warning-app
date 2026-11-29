@@ -8,7 +8,7 @@ import json
 import streamlit as st
 from malaria_intel.analytics import answer_data_question, available_countries, build_data_quality_tables, compact_observations, filter_observations, forecast_linear, latest_country_values, prepare_who_observations, validate_observations, year_over_year
 from malaria_intel.config import APP_NAME, DEFAULT_START_YEAR, DEFAULT_END_YEAR, INDICATORS, SOURCE_LINKS, EXTERNAL_INDICATOR_LABELS, year_range_bounds
-from malaria_intel.data_sources import DataSourceError, fetch_dashboard_bundle, discover_who_malaria_indicators, fetch_who_gho_indicator, MAP_METRICS, fetch_map_releases, fetch_map_admin1, fetch_map_admin1_version_coverage, fetch_map_series
+from malaria_intel.data_sources import DataSourceError, fetch_dashboard_bundle, discover_who_malaria_indicators, fetch_who_gho_indicator, MAP_METRICS, fetch_map_releases, fetch_map_admin1, fetch_map_admin1_version_coverage, fetch_map_admin1_wfs_reconciliation, fetch_map_series
 from malaria_intel.spatial import fetch_country_boundary, fetch_admin1_boundaries, join_admin1_estimates_to_geojson, admin1_year_coverage, prepare_admin1_export
 from malaria_intel.reports import build_country_report_pdf, build_africa_report_pdf
 from malaria_intel.benchmarking import country_benchmark, benchmark_coverage
@@ -38,6 +38,9 @@ def map_admin_units(iso3, admin_version):
 @st.cache_data(ttl=86400, max_entries=2, show_spinner=False)
 def map_admin1_version_coverage(iso3, current_version):
     return fetch_map_admin1_version_coverage(iso3, current_version)
+@st.cache_data(ttl=86400, max_entries=2, show_spinner=False)
+def map_admin1_wfs_reconciliation(iso3, boundary_version):
+    return fetch_map_admin1_wfs_reconciliation(iso3, boundary_version)
 @st.cache_data(ttl=86400, max_entries=2, show_spinner=False)
 def map_series(metric, version, level, iso3, admin_id, stat):
     return fetch_map_series(metric, version, level, iso3=iso3, admin_unit_id=admin_id, stat=stat)
@@ -70,7 +73,7 @@ with st.sidebar:
     theme_name = st.selectbox("Appearance", list(THEMES))
     bg,panel,accent,fg,muted = THEMES[theme_name]
     if st.button("↻ Refresh public data", use_container_width=True):
-        load_data.clear(); who_catalogue.clear(); map_releases.clear(); map_admin_units.clear(); map_admin1_version_coverage.clear(); map_series.clear(); map_country_boundary.clear(); map_admin1_boundary.clear(); st.rerun()
+        load_data.clear(); who_catalogue.clear(); map_releases.clear(); map_admin_units.clear(); map_admin1_version_coverage.clear(); map_admin1_wfs_reconciliation.clear(); map_series.clear(); map_country_boundary.clear(); map_admin1_boundary.clear(); st.rerun()
     st.caption("Cache policy: short-lived core observations and bounded entries for larger reference/spatial datasets.")
 st.markdown(f"""<style>
 .stApp{{background:{bg};color:{fg}}}
@@ -422,6 +425,36 @@ elif nav == "MAP Subnational Intelligence":
                                             )
                                             st.dataframe(pd.DataFrame(detailed_features), use_container_width=True, hide_index=True)
                                     st.info(audit["warning"])
+                                    if st.button("Compare filtered and unfiltered MAP WFS samples", key="map_admin1_wfs_reconciliation"):
+                                        try:
+                                            with st.spinner("Comparing bounded MAP WFS samples…"):
+                                                st.session_state["map_admin1_wfs_reconciliation_result"] = {
+                                                    "key": audit_key,
+                                                    "result": map_admin1_wfs_reconciliation(country_iso, release["admin_version"]),
+                                                }
+                                        except DataSourceError as exc:
+                                            st.session_state["map_admin1_wfs_reconciliation_error"] = str(exc)
+                                    reconcile_state = st.session_state.get("map_admin1_wfs_reconciliation_result", {})
+                                    if reconcile_state.get("key") == audit_key:
+                                        reconciliation = reconcile_state["result"]
+                                        st.markdown("#### Filtered versus unfiltered WFS sample")
+                                        st.caption(reconciliation["interpretation_note"])
+                                        for sample_key in ("filtered", "unfiltered"):
+                                            sample = reconciliation[sample_key]
+                                            st.markdown(f"**{sample['query']}**")
+                                            st.write({
+                                                "Features received": sample["features_received"],
+                                                "WFS numberReturned": sample["number_returned"],
+                                                "WFS numberMatched": sample["number_matched"],
+                                                "Sample ISO3 distribution": sample["iso3_sample_counts"],
+                                                "Property keys": sample["property_keys"],
+                                            })
+                                            if sample["sample_properties"]:
+                                                with st.expander(f"Inspect {sample['query']} source properties"):
+                                                    st.dataframe(pd.DataFrame(sample["sample_properties"]), use_container_width=True, hide_index=True)
+                                    reconcile_error = st.session_state.get("map_admin1_wfs_reconciliation_error")
+                                    if reconcile_error:
+                                        st.warning(f"MAP WFS reconciliation unavailable: {reconcile_error}")
                                 audit_error = st.session_state.get("map_admin1_version_audit_error")
                                 if audit_error:
                                     st.warning(f"Historical boundary audit unavailable: {audit_error}")

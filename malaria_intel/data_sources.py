@@ -673,6 +673,81 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
     }
 
 
+def fetch_map_admin1_wfs_reconciliation(country_iso3: str, boundary_version: str, sample_limit: int = 100) -> dict[str, Any]:
+    """Compare filtered and unfiltered MAP WFS samples without changing production geography."""
+    if not isinstance(country_iso3, str) or len(country_iso3) != 3 or not country_iso3.isalpha():
+        raise ValueError("Country must be a three-letter ISO3 code.")
+    if not isinstance(boundary_version, str) or not boundary_version or not all(ch.isalnum() or ch in "._-" for ch in boundary_version):
+        raise ValueError("Invalid MAP administrative boundary version.")
+    if not isinstance(sample_limit, int) or isinstance(sample_limit, bool) or not 1 <= sample_limit <= 250:
+        raise ValueError("Sample limit must be between 1 and 250.")
+    target = country_iso3.upper()
+    base_url = "https://data.malariaatlas.org/geoserver/Admin_Units/ows"
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    type_name = f"Admin_Units:{boundary_version}_Global_Admin_1"
+
+    def read_sample(label: str, params: dict[str, Any]) -> dict[str, Any]:
+        response = requests.get(base_url, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("features"), list):
+            raise DataSourceError(f"MAP WFS {label} sample returned an unexpected GeoJSON schema.")
+        features = payload["features"]
+        if any(not isinstance(item, dict) for item in features):
+            raise DataSourceError(f"MAP WFS {label} sample contains malformed features.")
+        properties = [item.get("properties") if isinstance(item.get("properties"), dict) else {} for item in features]
+        iso_fields = ("iso", "iso3", "ISO3", "ISO", "country_id", "countryISO3")
+        counts: dict[str, int] = {}
+        keys: set[str] = set()
+        for props in properties:
+            keys.update(str(key) for key in props)
+            raw_iso = next((props.get(key) for key in iso_fields if props.get(key) not in (None, "")), None)
+            value = str(raw_iso).strip().upper() if raw_iso is not None else "<missing>"
+            counts[value] = counts.get(value, 0) + 1
+        raw_matched = payload.get("numberMatched", payload.get("totalFeatures"))
+        try:
+            matched = int(raw_matched) if raw_matched not in (None, "", "unknown", "Unknown") else None
+        except (TypeError, ValueError):
+            matched = None
+        raw_returned = payload.get("numberReturned")
+        try:
+            returned = int(raw_returned) if raw_returned not in (None, "") else len(features)
+        except (TypeError, ValueError):
+            returned = len(features)
+        return {
+            "query": label, "features_received": len(features),
+            "number_returned": returned, "number_matched": matched,
+            "property_keys": sorted(keys), "iso3_sample_counts": counts,
+            "sample_properties": [
+                {str(k): (v if isinstance(v, (str, int, float, bool)) or v is None else str(v)[:160])
+                 for k, v in props.items()}
+                for props in properties[:10]
+            ],
+        }
+
+    common = {
+        "service": "WFS", "version": "2.0.0", "request": "GetFeature",
+        "typeNames": type_name, "outputFormat": "application/json", "count": sample_limit,
+    }
+    try:
+        filtered = read_sample("country-filtered (iso)", {**common, "CQL_FILTER": f"iso='{target}'"})
+        unfiltered = read_sample("unfiltered layer sample", common)
+    except (requests.RequestException, ValueError) as exc:
+        response = getattr(exc, "response", None)
+        body = (getattr(response, "text", "") or "")[:1000]
+        raise DataSourceError(f"MAP WFS reconciliation request failed: {exc}" + (f" | WFS response: {body}" if body else "")) from exc
+
+    return {
+        "country_iso3": target, "boundary_version": boundary_version,
+        "feature_type": type_name, "sample_limit": sample_limit,
+        "filtered": filtered, "unfiltered": unfiltered,
+        "interpretation_note": (
+            "Samples are bounded diagnostics, not a complete catalogue or proof of national coverage. "
+            "A sample with no target-country features cannot establish that the country is absent from the full layer."
+        ),
+    }
+
+
 def fetch_map_admin1(country_iso3: str, admin_version: str, diagnostics: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Resolve admin-1 IDs across MAP catalogue attribute schemas.
 
