@@ -340,33 +340,54 @@ def fetch_map_releases() -> list[dict[str, Any]]:
 
 
 def fetch_map_admin1(country_iso3: str, admin_version: str) -> list[dict[str, str]]:
-    """Resolve subnational admin-1 IDs for one African country and MAP boundary release."""
-    if len(country_iso3) != 3 or not country_iso3.isalpha():
+    """Resolve admin-1 IDs across MAP catalogue attribute schemas.
+
+    MAP shapefile attributes document iso, id_1 and name_1; API responses
+    may expose equivalent normalized aliases.
+    """
+    if not isinstance(country_iso3, str) or len(country_iso3) != 3 or not country_iso3.isalpha():
         raise ValueError("Country must be a three-letter ISO3 code.")
-    if not admin_version or not all(ch.isalnum() or ch in "._-" for ch in admin_version):
+    if not isinstance(admin_version, str) or not admin_version or not all(ch.isalnum() or ch in "._-" for ch in admin_version):
         raise ValueError("Invalid MAP administrative boundary version.")
     payload = _get_json(
-        f"https://data.malariaatlas.org/admin-unit-metadata/admin-units/ADMIN1",
+        "https://data.malariaatlas.org/admin-unit-metadata/admin-units/ADMIN1",
         {"mapAdmin": admin_version},
     )
     if isinstance(payload, dict):
-        records = payload.get("features") or payload.get("data") or payload.get("results") or []
+        records = next((payload[key] for key in ("features", "data", "results") if key in payload), None)
+        if records is None and payload.get("type") == "Feature" and "properties" in payload:
+            records = [payload]
     elif isinstance(payload, list):
         records = payload
     else:
-        raise DataSourceError("MAP administrative-unit catalogue returned an unexpected schema.")
-    output = []
-    for item in records:
-        props = item.get("properties", item) if isinstance(item, dict) else {}
-        iso3 = str(props.get("iso3") or props.get("ISO3") or "").upper()
-        if iso3 != country_iso3.upper():
-            continue
-        unit_id = props.get("id") or props.get("ID")
-        name = props.get("name") or props.get("NAME_1") or props.get("admin1Name")
-        if unit_id is not None and name:
-            output.append({"id": str(unit_id), "name": str(name), "country": str(props.get("countryName") or props.get("country") or country_iso3), "iso3": iso3})
-    return sorted(output, key=lambda item: item["name"])
+        records = None
+    if not isinstance(records, list) or any(not isinstance(item, dict) for item in records):
+        raise DataSourceError("MAP administrative-unit catalogue returned an unexpected records schema.")
 
+    target_iso3 = country_iso3.upper()
+    output = []
+    iso_fields = ("iso3", "ISO3", "iso", "ISO", "country_id", "countryISO3")
+    id_fields = ("id", "ID", "id_1", "admin1_id", "admin1Id", "gaul_code")
+    name_fields = ("name", "NAME_1", "name_1", "admin1Name", "admin1_name")
+    for item in records:
+        props = item.get("properties", item)
+        if not isinstance(props, dict):
+            raise DataSourceError("MAP administrative-unit catalogue contains malformed feature properties.")
+        raw_iso3 = next((props.get(key) for key in iso_fields if props.get(key) not in (None, "")), None)
+        if raw_iso3 is None:
+            raise DataSourceError("MAP administrative-unit catalogue is missing a recognized ISO3 attribute.")
+        iso3 = str(raw_iso3).strip().upper()
+        if iso3 != target_iso3:
+            continue
+        raw_id = next((props.get(key) for key in id_fields if props.get(key) not in (None, "")), None)
+        raw_name = next((props.get(key) for key in name_fields if props.get(key) not in (None, "")), None)
+        if raw_id is None or raw_name is None:
+            raise DataSourceError(f"MAP admin-1 catalogue records for {target_iso3} are missing an administrative ID or name.")
+        if props.get("admn_level") not in (None, "", 1, "1"):
+            continue
+        country_name = next((props.get(key) for key in ("countryName", "country", "name_0", "name0") if props.get(key) not in (None, "")), target_iso3)
+        output.append({"id": str(raw_id), "name": str(raw_name), "country": str(country_name), "iso3": iso3})
+    return sorted(output, key=lambda item: item["name"])
 
 def _jsonstat_rows(payload: dict[str, Any], geography_level: str, metric: str, stat: str, source_url: str) -> list[dict[str, Any]]:
     """Decode MAP JSON-stat data using category indexes, not assumed positional order."""
