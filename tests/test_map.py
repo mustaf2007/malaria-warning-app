@@ -360,3 +360,41 @@ def test_map_admin1_diagnostics_are_optional(monkeypatch):
         {"properties": {"iso": "EGY", "id_1": 11, "name_1": "Cairo", "admn_level": 1}}
     ])
     assert data_sources.fetch_map_admin1("EGY", "2023_mg_5k")[0]["name"] == "Cairo"
+
+
+def test_map_trends_error_preserves_bounded_upstream_response(monkeypatch):
+    class ErrorResponse:
+        status_code = 400
+        text = '{"message":"Unknown metric for release"}'
+        def raise_for_status(self):
+            error = data_sources.requests.HTTPError("400 Client Error")
+            error.response = self
+            raise error
+    monkeypatch.setattr(data_sources.requests, "get", lambda *args, **kwargs: ErrorResponse())
+    monkeypatch.setattr(data_sources.time, "sleep", lambda *_: None)
+    with pytest.raises(data_sources.DataSourceError) as error:
+        data_sources.fetch_map_series("Pf_incidence-count", "202608", "admin0", iso3="EGY")
+    message = str(error.value)
+    assert "release=202608" in message
+    assert "metric=Pf_incidence-count" in message
+    assert "geography=admin0" in message
+    assert "iso3=EGY" in message
+    assert "Unknown metric for release" in message
+
+
+def test_map_trends_success_uses_jsonstat_and_selected_filter(monkeypatch):
+    captured = {}
+    def fake_get(url, params=None, **kwargs):
+        captured["url"] = url
+        captured["params"] = params
+        class Response:
+            def raise_for_status(self):
+                pass
+            def json(self):
+                return _jsonstat()
+        return Response()
+    monkeypatch.setattr(data_sources.requests, "get", fake_get)
+    rows = data_sources.fetch_map_series("Pf_incidence-count", "202608", "admin0", iso3="EGY")
+    assert "/malaria/Pf_incidence-count/admin0/mean" in captured["url"]
+    assert captured["params"] == {"version": "202608", "iso3": "EGY"}
+    assert len(rows) == 4
