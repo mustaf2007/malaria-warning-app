@@ -32,7 +32,9 @@ def map_releases():
     return fetch_map_releases()
 @st.cache_data(ttl=86400, max_entries=2, show_spinner=False)
 def map_admin_units(iso3, admin_version):
-    return fetch_map_admin1(iso3, admin_version)
+    diagnostics = {}
+    units = fetch_map_admin1(iso3, admin_version, diagnostics=diagnostics)
+    return units, diagnostics
 @st.cache_data(ttl=86400, max_entries=2, show_spinner=False)
 def map_series(metric, version, level, iso3, admin_id, stat):
     return fetch_map_series(metric, version, level, iso3=iso3, admin_unit_id=admin_id, stat=stat)
@@ -366,9 +368,21 @@ elif nav == "MAP Subnational Intelligence":
                         if not release.get("admin_version"):
                             st.error("This MAP release does not provide an administrative boundary version.")
                         else:
-                            admin_choices = map_admin_units(country_iso, release["admin_version"])
+                            admin_choices, admin_diagnostics = map_admin_units(country_iso, release["admin_version"])
                             if not admin_choices:
                                 st.warning("No admin-1 units were returned for this country and boundary release.")
+                                with st.expander("MAP catalogue diagnostics"):
+                                    st.caption("Read-only diagnostics from the selected boundary catalogue; no estimates or identifiers are modified.")
+                                    st.write({
+                                        "Boundary version": admin_diagnostics.get("boundary_version"),
+                                        "Catalogue records received": admin_diagnostics.get("catalogue_record_count"),
+                                        "Requested ISO3": admin_diagnostics.get("target_iso3"),
+                                        "Distinct ISO3 values found": admin_diagnostics.get("iso3_values", []),
+                                        "Records matching country": admin_diagnostics.get("matching_country_records"),
+                                        "Records matching admin-1": admin_diagnostics.get("matching_admin1_records"),
+                                        "Admin-1 units returned": admin_diagnostics.get("returned_admin1_units"),
+                                        "Catalogue property fields": admin_diagnostics.get("property_keys", []),
+                                    })
                     if level == "admin0" or admin_choices:
                         if st.button("Load MAP estimates", type="primary"):
                             try:
