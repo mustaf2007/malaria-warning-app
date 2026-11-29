@@ -445,7 +445,60 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
                     headers=headers,
                     timeout=REQUEST_TIMEOUT,
                 )
-                feature_response.raise_for_status()
+                try:
+                    feature_response.raise_for_status()
+                except requests.HTTPError as exc:
+                    # Some MAP GeoServer layers reject WFS 2.0 paging parameters.
+                    # Retry once without paging, but never label an unknown-size
+                    # legacy response as complete.
+                    if page_index == 0 and getattr(exc.response, "status_code", None) == 400:
+                        error_body = (getattr(exc.response, "text", "") or "")[:1200]
+                        fallback_response = requests.get(
+                            base_url,
+                            params={
+                                "service": "WFS",
+                                "version": "2.0.0",
+                                "request": "GetFeature",
+                                "typeNames": type_name,
+                                "outputFormat": "application/json",
+                                "CQL_FILTER": f"iso='{target}'",
+                            },
+                            headers=headers,
+                            timeout=REQUEST_TIMEOUT,
+                        )
+                        fallback_response.raise_for_status()
+                        payload = fallback_response.json()
+                        page_features = payload.get("features") if isinstance(payload, dict) else None
+                        if not isinstance(page_features, list) or any(not isinstance(item, dict) for item in page_features):
+                            raise ValueError("Unexpected WFS feature response schema")
+                        features = page_features
+                        page_count = 1
+                        raw_matched = payload.get("numberMatched", payload.get("totalFeatures"))
+                        try:
+                            number_matched = int(raw_matched) if raw_matched not in (None, "", "unknown", "Unknown") else None
+                        except (TypeError, ValueError):
+                            number_matched = None
+                        raw_returned = payload.get("numberReturned")
+                        try:
+                            number_returned = int(raw_returned) if raw_returned not in (None, "") else len(features)
+                        except (TypeError, ValueError):
+                            number_returned = len(features)
+                        pagination_complete = (
+                            number_matched is not None
+                            and number_returned == number_matched
+                            and len(features) == number_matched
+                        )
+                        pagination_note = (
+                            "WFS 2.0 paging parameters were rejected (HTTP 400); "
+                            "retried without paging. " + (
+                                "The fallback response reports a complete result set."
+                                if pagination_complete else
+                                f"Fallback response may be incomplete (returned {len(features)} features; "
+                                f"matched count {number_matched!r}). " + error_body
+                            )
+                        )
+                        break
+                    raise
                 payload = feature_response.json()
                 page_features = payload.get("features") if isinstance(payload, dict) else None
                 if not isinstance(page_features, list) or any(not isinstance(item, dict) for item in page_features):
@@ -471,17 +524,20 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
                 if len(page_features) < page_size:
                     pagination_complete = True
                     break
-            if not pagination_complete:
-                pagination_note = pagination_note or f"Pagination safety limit reached ({max_pages} pages); result may be incomplete."
+            if not pagination_complete and not pagination_note:
+                pagination_note = f"Pagination safety limit reached ({max_pages} pages); result may be incomplete."
             if number_matched is not None and len(features) < number_matched:
                 pagination_complete = False
                 pagination_note = pagination_note or "Fewer features were retrieved than the WFS matching-feature count."
         except (requests.RequestException, ValueError) as exc:
+            response = getattr(exc, "response", None)
+            error_body = (getattr(response, "text", "") or "")[:1200]
             checked.append({
                 "version": version, "status": "unavailable" if isinstance(exc, requests.RequestException) else "invalid response",
                 "units": None, "features_returned": len(features), "features_matched": number_matched,
                 "pagination_complete": False, "pages_retrieved": page_count,
-                "feature_quality": "not assessed", "feature_details": [], "error": str(exc),
+                "feature_quality": "not assessed", "feature_details": [],
+                "error": f"{exc}" + (f" | WFS response: {error_body}" if error_body else ""),
             })
             continue
 
