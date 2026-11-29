@@ -438,7 +438,9 @@ elif nav == "MAP Subnational Intelligence":
                                     if reconcile_state.get("key") == audit_key:
                                         reconciliation = reconcile_state["result"]
                                         st.markdown("#### Filtered versus unfiltered WFS sample")
+                                        st.caption(reconciliation["mapping_note"])
                                         st.caption(reconciliation["interpretation_note"])
+                                        st.caption("Advertised admin-1 feature types: " + ", ".join(reconciliation["advertised_feature_types"]))
                                         for sample_key in ("filtered", "unfiltered"):
                                             sample = reconciliation[sample_key]
                                             st.markdown(f"**{sample['query']}**")
