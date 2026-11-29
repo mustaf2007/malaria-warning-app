@@ -394,7 +394,7 @@ def test_map_trends_success_uses_jsonstat_and_selected_filter(monkeypatch):
                 return _jsonstat()
         return Response()
     monkeypatch.setattr(data_sources.requests, "get", fake_get)
-    rows = data_sources.fetch_map_series("Pf_incidence-count", "202608", "admin0", iso3="EGY")
-    assert "/malaria/Pf_incidence-count/admin0/mean" in captured["url"]
-    assert captured["params"] == {"version": "202608", "iso3": "EGY"}
+    rows = data_sources.fetch_map_series("Pf_incidence-count", "202608", "admin1", admin_unit_id="103")
+    assert "/malaria/Pf_incidence-count/admin1/mean" in captured["url"]
+    assert captured["params"] == {"version": "202608", "adminUnitId": "103"}
     assert len(rows) == 4
