@@ -340,11 +340,47 @@ def fetch_map_releases() -> list[dict[str, Any]]:
     return releases
 
 
-def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | None = None) -> dict[str, Any]:
-    """Audit MAP WFS admin-1 catalogue coverage across published boundary versions.
+def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dict[str, Any]:
+    """Describe one WFS feature without treating presence as proof of coverage."""
+    props = feature.get("properties")
+    if not isinstance(props, dict):
+        props = {}
+    iso3 = str(next((props.get(key) for key in ("iso", "iso3", "ISO3", "ISO") if props.get(key) not in (None, "")), "")).strip().upper()
+    unit_id = next((props.get(key) for key in ("id_1", "id", "ID", "admin1_id") if props.get(key) not in (None, "")), None)
+    name = next((props.get(key) for key in ("name_1", "name", "NAME_1", "admin1_name") if props.get(key) not in (None, "")), None)
+    level = next((props.get(key) for key in ("admn_level", "admin_level", "level") if props.get(key) not in (None, "")), None)
+    geometry = feature.get("geometry")
+    geometry_type = geometry.get("type") if isinstance(geometry, dict) else None
+    coordinates = geometry.get("coordinates") if isinstance(geometry, dict) else None
+    has_coordinates = isinstance(coordinates, list) and bool(coordinates)
+    issues = []
+    if iso3 != target_iso3:
+        issues.append("ISO3 does not match requested country")
+    if unit_id is None:
+        issues.append("missing administrative identifier")
+    if name is None:
+        issues.append("missing administrative name")
+    if level not in (None, "", 1, "1"):
+        issues.append("feature is not identified as admin-1")
+    if geometry_type not in ("Polygon", "MultiPolygon") or not has_coordinates:
+        issues.append("missing or non-polygon geometry")
+    return {
+        "iso3": iso3 or None,
+        "unit_id": str(unit_id) if unit_id is not None else None,
+        "unit_name": str(name) if name is not None else None,
+        "admin_level": str(level) if level is not None else None,
+        "geometry_type": geometry_type,
+        "geometry_present": bool(has_coordinates),
+        "valid_feature": not issues,
+        "issues": "; ".join(issues) if issues else None,
+    }
 
-    This checks boundary availability only. It does not substitute historical
-    boundaries into estimates from a different MAP release.
+
+def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | None = None) -> dict[str, Any]:
+    """Audit MAP admin-1 availability and inspect returned feature quality.
+
+    Feature presence and basic GeoJSON validity are diagnostic only; they do
+    not prove complete national coverage or compatibility with an estimates release.
     """
     if not isinstance(country_iso3, str) or len(country_iso3) != 3 or not country_iso3.isalpha():
         raise ValueError("Country must be a three-letter ISO3 code.")
@@ -389,7 +425,6 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
                     "typeNames": type_name,
                     "outputFormat": "application/json",
                     "CQL_FILTER": f"iso='{target}'",
-                    "propertyName": "iso,name_0,name_1,id_1",
                 },
                 headers=headers,
                 timeout=REQUEST_TIMEOUT,
@@ -397,16 +432,28 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
             feature_response.raise_for_status()
             payload = feature_response.json()
         except (requests.RequestException, ValueError) as exc:
-            checked.append({"version": version, "status": "unavailable", "units": None, "error": str(exc)})
+            checked.append({"version": version, "status": "unavailable", "units": None, "feature_quality": None, "feature_details": [], "error": str(exc)})
             continue
         features = payload.get("features") if isinstance(payload, dict) else None
         if not isinstance(features, list) or any(not isinstance(item, dict) for item in features):
-            checked.append({"version": version, "status": "invalid response", "units": None, "error": "Unexpected WFS feature response schema"})
+            checked.append({"version": version, "status": "invalid response", "units": None, "feature_quality": "not assessed", "feature_details": [], "error": "Unexpected WFS feature response schema"})
             continue
+        details = [_map_admin1_feature_detail(item, target) for item in features]
+        valid_count = sum(bool(item["valid_feature"]) for item in details)
+        if not features:
+            quality = "no features"
+        elif valid_count == len(features):
+            quality = "basic feature checks passed"
+        else:
+            quality = "review required"
+        note = "A single feature was returned; national admin-1 completeness is not established." if len(features) == 1 else None
         checked.append({
             "version": version,
             "status": "available" if features else "no country units",
             "units": len(features),
+            "feature_quality": quality,
+            "feature_details": details,
+            "coverage_note": note,
             "error": None,
         })
 
@@ -421,7 +468,7 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
             if item["status"] == "available" and item["version"] != current_version
         ],
         "results": checked,
-        "warning": "Historical boundary availability does not establish compatibility with estimates from the currently selected MAP release.",
+        "warning": "Feature presence and basic geometry checks do not establish complete national coverage or compatibility with estimates from the currently selected MAP release.",
     }
 
 
