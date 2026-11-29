@@ -8,7 +8,7 @@ import json
 import streamlit as st
 from malaria_intel.analytics import answer_data_question, available_countries, build_data_quality_tables, compact_observations, filter_observations, forecast_linear, latest_country_values, prepare_who_observations, validate_observations, year_over_year
 from malaria_intel.config import APP_NAME, DEFAULT_START_YEAR, DEFAULT_END_YEAR, INDICATORS, SOURCE_LINKS, EXTERNAL_INDICATOR_LABELS, year_range_bounds
-from malaria_intel.data_sources import DataSourceError, fetch_dashboard_bundle, discover_who_malaria_indicators, fetch_who_gho_indicator, MAP_METRICS, fetch_map_releases, fetch_map_admin1, fetch_map_admin1_version_coverage, fetch_map_admin1_wfs_reconciliation, fetch_map_series
+from malaria_intel.data_sources import DataSourceError, fetch_dashboard_bundle, discover_who_malaria_indicators, fetch_who_gho_indicator, MAP_METRICS, fetch_map_releases, fetch_map_admin1, fetch_map_admin1_version_coverage, fetch_map_admin1_wfs_reconciliation, fetch_map_series, diagnose_map_country_availability
 from malaria_intel.spatial import fetch_country_boundary, fetch_admin1_boundaries, join_admin1_estimates_to_geojson, admin1_year_coverage, prepare_admin1_export
 from malaria_intel.reports import build_country_report_pdf, build_africa_report_pdf
 from malaria_intel.benchmarking import country_benchmark, benchmark_coverage
@@ -516,7 +516,79 @@ elif nav == "MAP Subnational Intelligence":
                                         "provisional":release["provisional"],
                                     }
                             except Exception as exc:
+                                request_key = (release["version"], metric, level, country_iso)
+                                st.session_state["map_request_error"] = {
+                                    "key": request_key,
+                                    "message": str(exc),
+                                }
                                 st.error(f"MAP retrieval failed: {exc}")
+                            else:
+                                st.session_state.pop("map_request_error", None)
+                                st.session_state.pop("map_country_availability_result", None)
+                                st.session_state.pop("map_country_availability_error", None)
+
+                    request_key = (release["version"], metric, level, country_iso) if metric else None
+                    request_error = st.session_state.get("map_request_error", {})
+                    if (
+                        level == "admin0"
+                        and metric
+                        and request_error.get("key") == request_key
+                    ):
+                        st.markdown("#### National series availability check")
+                        st.caption(
+                            "Optional diagnostic: checks whether this country appears in the unfiltered "
+                            "national MAP series for the selected release, indicator and mean statistic. "
+                            "It does not reload estimates or interpret missing values as zero."
+                        )
+                        if st.button(
+                            "Check country availability in this national series",
+                            key="map_country_availability_check",
+                        ):
+                            try:
+                                with st.spinner("Checking the published national country dimension…"):
+                                    diagnostic = diagnose_map_country_availability(
+                                        metric, release["version"], country_iso, "mean"
+                                    )
+                                    st.session_state["map_country_availability_result"] = {
+                                        "key": request_key,
+                                        "result": diagnostic,
+                                    }
+                                    st.session_state.pop("map_country_availability_error", None)
+                            except Exception as diagnostic_exc:
+                                st.session_state["map_country_availability_error"] = {
+                                    "key": request_key,
+                                    "message": str(diagnostic_exc),
+                                }
+
+                        diagnostic_state = st.session_state.get("map_country_availability_result", {})
+                        if diagnostic_state.get("key") == request_key:
+                            diagnostic = diagnostic_state["result"]
+                            st.write({
+                                "Selected release": diagnostic["release"],
+                                "Indicator": MAP_METRICS[diagnostic["metric"]]["name"],
+                                "Statistic": diagnostic["statistic"],
+                                "Country ISO3": diagnostic["iso3"],
+                                "Countries in returned national series": diagnostic["country_count"],
+                            })
+                            if diagnostic["country_present"]:
+                                st.info(
+                                    f"{country_names.get(country_iso, country_iso)} ({country_iso}) appears "
+                                    "in the returned national country dimension. The original filtered "
+                                    "request failure may have another upstream cause."
+                                )
+                            else:
+                                st.warning(
+                                    f"{country_names.get(country_iso, country_iso)} ({country_iso}) is not "
+                                    "present in the returned national country dimension for this release, "
+                                    "indicator and statistic. This indicates unavailable series coverage, "
+                                    "not zero malaria cases."
+                                )
+                        diagnostic_error = st.session_state.get("map_country_availability_error", {})
+                        if diagnostic_error.get("key") == request_key:
+                            st.warning(
+                                "The country-availability diagnostic could not be completed. "
+                                f"The original MAP error remains: {diagnostic_error['message']}"
+                            )
                 result = st.session_state.get("map_result")
                 context = st.session_state.get("map_context")
                 context_matches = (
