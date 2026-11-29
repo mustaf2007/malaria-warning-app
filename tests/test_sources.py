@@ -407,38 +407,38 @@ def test_map_admin1_feature_detail_rejects_open_or_out_of_range_polygon():
 
 
 
-def test_map_admin1_wfs_reconciliation_compares_filtered_and_unfiltered_samples(monkeypatch):
+def test_map_admin1_wfs_reconciliation_uses_advertised_feature_type(monkeypatch):
     calls = []
-    class FakeResponse:
-        def __init__(self, payload):
-            self.payload = payload
-        def raise_for_status(self):
-            return None
-        def json(self):
-            return self.payload
-
+    class Capabilities:
+        content = b'<WFS_Capabilities><FeatureTypeList><FeatureType><Name>Admin_Units:202403_Global_Admin_1</Name></FeatureType><FeatureType><Name>Admin_Units:202206_Global_Admin_1</Name></FeatureType></FeatureTypeList></WFS_Capabilities>'
+        def raise_for_status(self): pass
+    class Response:
+        def __init__(self, payload): self.payload = payload
+        def raise_for_status(self): pass
+        def json(self): return self.payload
     def feature(iso, name):
-        return {"type": "Feature", "properties": {"iso": iso, "id_1": 1, "name_1": name, "admn_level": 1},
-                "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 29]]]}}
+        return {"type":"Feature","properties":{"iso":iso,"id_1":1,"name_1":name,"admn_level":1},
+                "geometry":{"type":"Polygon","coordinates":[[[31,29],[32,29],[32,30],[31,29]]]}}
     def fake_get(url, params=None, **kwargs):
         calls.append(params)
+        if params and params.get("request") == "GetCapabilities": return Capabilities()
         if "CQL_FILTER" in params:
-            return FakeResponse({"type": "FeatureCollection", "numberMatched": 1, "numberReturned": 1,
-                                 "features": [feature("EGY", "Cairo")]})
-        return FakeResponse({"type": "FeatureCollection", "numberMatched": 300, "numberReturned": 2,
-                             "features": [feature("KEN", "Nairobi"), feature("EGY", "Cairo")]})
-
-    monkeypatch.setattr(data_sources.requests, "get", fake_get)
-    result = data_sources.fetch_map_admin1_wfs_reconciliation("EGY", "202403", sample_limit=25)
-
-    assert len(calls) == 2
-    assert calls[0]["CQL_FILTER"] == "iso='EGY'"
-    assert "CQL_FILTER" not in calls[1]
-    assert result["filtered"]["iso3_sample_counts"] == {"EGY": 1}
-    assert result["unfiltered"]["iso3_sample_counts"] == {"KEN": 1, "EGY": 1}
+            return Response({"type":"FeatureCollection","numberMatched":1,"numberReturned":1,"features":[feature("EGY","Cairo")]})
+        return Response({"type":"FeatureCollection","numberMatched":300,"numberReturned":2,
+                         "features":[feature("KEN","Nairobi"),feature("EGY","Cairo")]})
+    monkeypatch.setattr(data_sources.requests,"get",fake_get)
+    result = data_sources.fetch_map_admin1_wfs_reconciliation("EGY","2023_mg_5k",sample_limit=25)
+    assert len(calls) == 3
+    assert calls[0]["request"] == "GetCapabilities"
+    assert calls[1]["typeNames"] == "Admin_Units:202403_Global_Admin_1"
+    assert calls[2]["typeNames"] == "Admin_Units:202403_Global_Admin_1"
+    assert result["feature_type"] == "Admin_Units:202403_Global_Admin_1"
+    assert result["advertised_feature_types"] == ["Admin_Units:202403_Global_Admin_1","Admin_Units:202206_Global_Admin_1"]
+    assert "not an advertised WFS" in result["mapping_note"]
+    assert result["filtered"]["iso3_sample_counts"] == {"EGY":1}
+    assert result["unfiltered"]["iso3_sample_counts"] == {"KEN":1,"EGY":1}
     assert result["unfiltered"]["number_matched"] == 300
     assert result["sample_limit"] == 25
-
 
 def test_map_admin1_wfs_reconciliation_validates_inputs():
     with pytest.raises(ValueError, match="three-letter ISO3"):
