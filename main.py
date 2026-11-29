@@ -484,9 +484,16 @@ elif nav == "MAP Subnational Intelligence":
                                 spatial_fig.update_geos(fitbounds="locations", visible=False, showcountries=True)
                                 spatial_fig.update_layout(margin=dict(l=0,r=0,t=55,b=0),height=560)
                                 st.plotly_chart(spatial_fig,use_container_width=True)
-                            a,b=st.columns(2)
+                            a,b,c=st.columns(3)
                             a.metric("Boundary units matched",f"{joined['matched_units']:,}")
                             b.metric("MAP admin-1 units",f"{joined['total_map_units']:,}")
+                            c.metric("MAP catalogue match",f"{joined['map_unit_match_pct']:.1f}%")
+                            st.caption(
+                                f"Boundary geometry match: {joined['matched_units']:,} of "
+                                f"{joined['total_boundary_units']:,} boundary units "
+                                f"({joined['boundary_unit_match_pct']:.1f}%). "
+                                "The two percentages use different denominators."
+                            )
                             st.caption(
                                 f"Boundary year: {boundary_meta['boundary_year']} · "
                                 f"Boundary source: {boundary_meta['boundary_source']} · "
@@ -504,10 +511,15 @@ elif nav == "MAP Subnational Intelligence":
                                 f"{context['country'].lower().replace(' ','_')}_map_admin1_{context['metric']}.csv",
                                 "text/csv",
                             )
-                            if joined["unmatched_map_names"]:
-                                with st.expander("Administrative units not matched to boundary geometry"):
-                                    st.caption("Only unique exact name matches after conservative text normalisation are mapped. Unmatched names are excluded rather than assigned to a possibly incorrect polygon.")
-                                    st.write(", ".join(joined["unmatched_map_names"]))
+                            if joined["unmatched_map_names"] or joined["unmatched_boundary_names"]:
+                                with st.expander("Geographic coverage audit · unmatched units"):
+                                    st.caption("Only unique exact name matches after conservative text normalisation are mapped. The two lists below identify unmatched MAP catalogue units and unmatched boundary polygons separately. Neither is assigned an estimate by guessing.")
+                                    if joined["unmatched_map_names"]:
+                                        st.markdown("**MAP catalogue units without a matched boundary**")
+                                        st.write(", ".join(joined["unmatched_map_names"]))
+                                    if joined["unmatched_boundary_names"]:
+                                        st.markdown("**Boundary polygons without a matched MAP unit**")
+                                        st.write(", ".join(joined["unmatched_boundary_names"]))
                         else:
                             st.warning("A subnational map could not be produced because no MAP admin-1 estimates could be safely matched to the available boundary geometry. The time-series chart and MAP estimate table remain available.")
                     if "possible_missing_zero" in result and result.possible_missing_zero.any():

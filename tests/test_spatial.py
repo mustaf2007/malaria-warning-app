@@ -141,6 +141,10 @@ def test_join_admin1_estimates_matches_unique_normalised_names():
     assert result["total_map_units"] == 2
     assert {row["map_admin1_id"] for row in result["rows"]} == {"1", "2"}
     assert result["unmatched_map_names"] == []
+    assert result["unmatched_boundary_names"] == ["Unknown County"]
+    assert result["total_boundary_units"] == 3
+    assert result["map_unit_match_pct"] == 100.0
+    assert result["boundary_unit_match_pct"] == pytest.approx(200 / 3)
 
 
 def test_join_admin1_estimates_does_not_guess_ambiguous_names():
@@ -176,6 +180,7 @@ def test_join_admin1_estimates_excludes_duplicate_boundary_names():
     assert result["matched_units"] == 0
     assert result["rows"] == []
     assert result["unmatched_map_names"] == ["Central"]
+    assert result["unmatched_boundary_names"] == ["Central", "Central"]
 
 
 def test_join_admin1_estimates_excludes_non_finite_values():
