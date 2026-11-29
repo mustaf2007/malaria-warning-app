@@ -223,3 +223,40 @@ def test_admin1_year_coverage_ignores_invalid_year_ids_and_non_finite_values():
 def test_admin1_year_coverage_rejects_negative_boundary_count():
     with pytest.raises(ValueError, match="cannot be negative"):
         spatial.admin1_year_coverage([], -1)
+
+
+
+def test_prepare_admin1_export_adds_country_identity_and_preserves_unit_metadata():
+    import pandas as pd
+
+    source = pd.DataFrame([{
+        "country": "Bakool",
+        "admin1_id": "17",
+        "map_admin1_id": "17",
+        "admin1_name": "Bakool",
+        "year": 2025,
+        "value": 123.4,
+        "source": "Malaria Atlas Project Â· mean",
+    }])
+    result = spatial.prepare_admin1_export(
+        source, country_name="Somalia", iso3="som", provisional=False
+    )
+
+    assert result.loc[0, "iso3"] == "SOM"
+    assert result.loc[0, "country"] == "Somalia"
+    assert result.loc[0, "admin1_name"] == "Bakool"
+    assert result.loc[0, "admin1_id"] == "17"
+    assert result.loc[0, "map_admin1_id"] == "17"
+    assert result.loc[0, "map_provisional"] == False
+    assert result.loc[0, "source"] == "Malaria Atlas Project · mean"
+    assert result.loc[0, "value"] == 123.4
+    assert source.loc[0, "country"] == "Bakool"
+
+
+def test_prepare_admin1_export_rejects_invalid_country_identity():
+    import pandas as pd
+
+    with pytest.raises(ValueError, match="ISO3"):
+        spatial.prepare_admin1_export(pd.DataFrame(), "Somalia", "SO", False)
+    with pytest.raises(ValueError, match="country name"):
+        spatial.prepare_admin1_export(pd.DataFrame(), "", "SOM", False)

@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import requests
+import pandas as pd
 
 API_BASE = "https://www.geoboundaries.org/api/current/gbOpen"
 ALLOWED_DOWNLOAD_HOSTS = {"www.geoboundaries.org", "geoboundaries.org", "github.com", "raw.githubusercontent.com"}
@@ -242,6 +243,41 @@ def join_admin1_estimates_to_geojson(
         "unmatched_map_names": sorted(names_by_id[x] for x in set(names_by_id) - matched_ids),
     }
 
+
+
+def prepare_admin1_export(
+    rows: pd.DataFrame,
+    country_name: str,
+    iso3: str,
+    provisional: bool | None,
+) -> pd.DataFrame:
+    """Return a self-describing MAP admin-1 export without changing estimates.
+
+    admin1_id is the MAP source unit identifier; map_admin1_id is the
+    identifier attached to the boundary join. Both are retained intentionally.
+    """
+    if not isinstance(rows, pd.DataFrame):
+        rows = pd.DataFrame(rows)
+    if not re.fullmatch(r"[A-Za-z]{3}", str(iso3 or "").strip()):
+        raise ValueError("A valid three-letter ISO3 country code is required.")
+    if not str(country_name or "").strip():
+        raise ValueError("A country name is required for the export.")
+    result = rows.copy()
+    result["iso3"] = str(iso3).strip().upper()
+    result["country"] = str(country_name).strip()
+    if "admin1_name" not in result.columns:
+        if "map_admin1_name" in result.columns:
+            result["admin1_name"] = result["map_admin1_name"]
+        elif "country" in rows.columns:
+            result["admin1_name"] = rows["country"]
+        else:
+            result["admin1_name"] = pd.NA
+    if "map_admin1_id" not in result.columns and "admin1_id" in result.columns:
+        result["map_admin1_id"] = result["admin1_id"]
+    result["map_provisional"] = provisional
+    if "source" in result.columns:
+        result["source"] = result["source"].astype("string").str.replace("Â·", "·", regex=False)
+    return result
 
 def admin1_year_coverage(rows: list[dict[str, Any]], total_matched_units: int) -> list[dict[str, Any]]:
     """Summarise non-missing MAP estimate coverage by year across matched units."""
