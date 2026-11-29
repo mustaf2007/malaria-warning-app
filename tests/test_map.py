@@ -40,7 +40,7 @@ def test_map_series_builds_filtered_api_request(monkeypatch):
         captured["url"]=url
         captured["params"]=params
         return _jsonstat()
-    monkeypatch.setattr(data_sources,"_get_json",fake_get)
+    monkeypatch.setattr(data_sources,"_get_map_json",fake_get)
     rows=data_sources.fetch_map_series("Pf_incidence-count","202608","admin1",iso3="NGA")
     assert "/malaria/Pf_incidence-count/admin1/mean" in captured["url"]
     assert captured["params"]=={"version":"202608","iso3":"NGA"}
