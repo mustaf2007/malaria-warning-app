@@ -369,6 +369,11 @@ def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dic
         "unit_id": str(unit_id) if unit_id is not None else None,
         "unit_name": str(name) if name is not None else None,
         "admin_level": str(level) if level is not None else None,
+        "admin_level_verified": level in (1, "1"),
+        "admin_level_note": None if level in (1, "1") else (
+            "admin-level property not supplied; WFS feature type is admin-1"
+            if level in (None, "") else "admin-level property is not admin-1"
+        ),
         "geometry_type": geometry_type,
         "geometry_present": bool(has_coordinates),
         "valid_feature": not issues,
@@ -415,29 +420,71 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
     checked = []
     for version in versions:
         type_name = f"Admin_Units:{version}_Global_Admin_1"
+        page_size = 500
+        max_pages = 20
+        features = []
+        number_matched = None
+        pagination_complete = False
+        pagination_note = None
+        page_count = 0
         try:
-            feature_response = requests.get(
-                base_url,
-                params={
-                    "service": "WFS",
-                    "version": "2.0.0",
-                    "request": "GetFeature",
-                    "typeNames": type_name,
-                    "outputFormat": "application/json",
-                    "CQL_FILTER": f"iso='{target}'",
-                },
-                headers=headers,
-                timeout=REQUEST_TIMEOUT,
-            )
-            feature_response.raise_for_status()
-            payload = feature_response.json()
+            for page_index in range(max_pages):
+                offset = page_index * page_size
+                feature_response = requests.get(
+                    base_url,
+                    params={
+                        "service": "WFS",
+                        "version": "2.0.0",
+                        "request": "GetFeature",
+                        "typeNames": type_name,
+                        "outputFormat": "application/json",
+                        "CQL_FILTER": f"iso='{target}'",
+                        "count": page_size,
+                        "startIndex": offset,
+                    },
+                    headers=headers,
+                    timeout=REQUEST_TIMEOUT,
+                )
+                feature_response.raise_for_status()
+                payload = feature_response.json()
+                page_features = payload.get("features") if isinstance(payload, dict) else None
+                if not isinstance(page_features, list) or any(not isinstance(item, dict) for item in page_features):
+                    raise ValueError("Unexpected WFS feature response schema")
+                page_count += 1
+                raw_matched = payload.get("numberMatched", payload.get("totalFeatures"))
+                if raw_matched not in (None, "", "unknown", "Unknown"):
+                    try:
+                        parsed_matched = int(raw_matched)
+                    except (TypeError, ValueError):
+                        parsed_matched = None
+                    if parsed_matched is not None and parsed_matched >= 0:
+                        if number_matched is not None and number_matched != parsed_matched:
+                            pagination_note = "WFS matching-feature count changed during pagination."
+                        number_matched = parsed_matched
+                features.extend(page_features)
+                if number_matched is not None and len(features) >= number_matched:
+                    pagination_complete = True
+                    break
+                if not page_features:
+                    pagination_complete = True
+                    break
+                if len(page_features) < page_size:
+                    pagination_complete = True
+                    break
+            if not pagination_complete:
+                pagination_note = pagination_note or f"Pagination safety limit reached ({max_pages} pages); result may be incomplete."
+            if number_matched is not None and len(features) < number_matched:
+                pagination_complete = False
+                pagination_note = pagination_note or "Fewer features were retrieved than the WFS matching-feature count."
         except (requests.RequestException, ValueError) as exc:
-            checked.append({"version": version, "status": "unavailable", "units": None, "feature_quality": None, "feature_details": [], "error": str(exc)})
+            checked.append({
+                "version": version, "status": "unavailable" if isinstance(exc, requests.RequestException) else "invalid response",
+                "units": None, "features_returned": len(features), "features_matched": number_matched,
+                "pagination_complete": False, "pages_retrieved": page_count,
+                "feature_quality": "not assessed", "feature_details": [], "error": str(exc),
+            })
             continue
-        features = payload.get("features") if isinstance(payload, dict) else None
-        if not isinstance(features, list) or any(not isinstance(item, dict) for item in features):
-            checked.append({"version": version, "status": "invalid response", "units": None, "feature_quality": "not assessed", "feature_details": [], "error": "Unexpected WFS feature response schema"})
-            continue
+
         details = [_map_admin1_feature_detail(item, target) for item in features]
         valid_count = sum(bool(item["valid_feature"]) for item in details)
         if not features:
@@ -446,14 +493,25 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
             quality = "basic feature checks passed"
         else:
             quality = "review required"
-        note = "A single feature was returned; national admin-1 completeness is not established." if len(features) == 1 else None
+        note_parts = []
+        if len(features) == 1:
+            note_parts.append("A single feature was returned; national admin-1 completeness is not established.")
+        if any(item.get("admin_level_note") for item in details):
+            note_parts.append("Some features do not expose an explicit admin-level property.")
+        if not pagination_complete:
+            note_parts.append(pagination_note or "WFS result completeness could not be established.")
         checked.append({
             "version": version,
             "status": "available" if features else "no country units",
             "units": len(features),
+            "features_returned": len(features),
+            "features_matched": number_matched,
+            "pagination_complete": pagination_complete,
+            "pages_retrieved": page_count,
             "feature_quality": quality,
             "feature_details": details,
-            "coverage_note": note,
+            "coverage_note": " ".join(note_parts) or None,
+            "pagination_note": pagination_note,
             "error": None,
         })
 
