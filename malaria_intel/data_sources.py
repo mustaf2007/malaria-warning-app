@@ -1,6 +1,7 @@
 """Open-data connectors. No credentials or paid API keys are required."""
 from __future__ import annotations
 import time
+import xml.etree.ElementTree as ET
 from io import StringIO
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -337,6 +338,91 @@ def fetch_map_releases() -> list[dict[str, Any]]:
             "geo_server_refs": geo_refs,
         })
     return releases
+
+
+def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | None = None) -> dict[str, Any]:
+    """Audit MAP WFS admin-1 catalogue coverage across published boundary versions.
+
+    This checks boundary availability only. It does not substitute historical
+    boundaries into estimates from a different MAP release.
+    """
+    if not isinstance(country_iso3, str) or len(country_iso3) != 3 or not country_iso3.isalpha():
+        raise ValueError("Country must be a three-letter ISO3 code.")
+    target = country_iso3.upper()
+    base_url = "https://data.malariaatlas.org/geoserver/Admin_Units/ows"
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/xml, application/json"}
+    try:
+        response = requests.get(
+            base_url,
+            params={"service": "WFS", "version": "2.0.0", "request": "GetCapabilities"},
+            headers=headers,
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+    except (requests.RequestException, ET.ParseError) as exc:
+        raise DataSourceError(f"MAP admin-boundary version catalogue is unavailable: {exc}") from exc
+
+    feature_names = []
+    for element in root.iter():
+        if element.tag.rsplit("}", 1)[-1] == "Name" and element.text:
+            name = element.text.strip()
+            if name.startswith("Admin_Units:") and name.endswith("_Global_Admin_1"):
+                feature_names.append(name)
+    versions = sorted(
+        {name.split(":", 1)[1].removesuffix("_Global_Admin_1") for name in feature_names},
+        reverse=True,
+    )
+    if not versions:
+        raise DataSourceError("MAP WFS did not advertise any admin-1 boundary versions.")
+
+    checked = []
+    for version in versions:
+        type_name = f"Admin_Units:{version}_Global_Admin_1"
+        try:
+            feature_response = requests.get(
+                base_url,
+                params={
+                    "service": "WFS",
+                    "version": "2.0.0",
+                    "request": "GetFeature",
+                    "typeNames": type_name,
+                    "outputFormat": "application/json",
+                    "CQL_FILTER": f"iso='{target}'",
+                    "propertyName": "iso,name_0,name_1,id_1",
+                },
+                headers=headers,
+                timeout=REQUEST_TIMEOUT,
+            )
+            feature_response.raise_for_status()
+            payload = feature_response.json()
+        except (requests.RequestException, ValueError) as exc:
+            checked.append({"version": version, "status": "unavailable", "units": None, "error": str(exc)})
+            continue
+        features = payload.get("features") if isinstance(payload, dict) else None
+        if not isinstance(features, list) or any(not isinstance(item, dict) for item in features):
+            checked.append({"version": version, "status": "invalid response", "units": None, "error": "Unexpected WFS feature response schema"})
+            continue
+        checked.append({
+            "version": version,
+            "status": "available" if features else "no country units",
+            "units": len(features),
+            "error": None,
+        })
+
+    return {
+        "country_iso3": target,
+        "current_version": current_version,
+        "versions_advertised": len(versions),
+        "versions_checked": len(checked),
+        "current_version_result": next((item for item in checked if item["version"] == current_version), None),
+        "historical_versions_with_units": [
+            item for item in checked
+            if item["status"] == "available" and item["version"] != current_version
+        ],
+        "results": checked,
+        "warning": "Historical boundary availability does not establish compatibility with estimates from the currently selected MAP release.",
+    }
 
 
 def fetch_map_admin1(country_iso3: str, admin_version: str, diagnostics: dict[str, Any] | None = None) -> list[dict[str, str]]:

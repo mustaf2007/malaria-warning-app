@@ -108,3 +108,55 @@ def test_year_range_bounds_preserves_observations_outside_default_period():
     from malaria_intel.config import DEFAULT_END_YEAR, year_range_bounds
 
     assert year_range_bounds([1950, DEFAULT_END_YEAR + 2]) == (1950, DEFAULT_END_YEAR + 2)
+
+
+
+def test_map_admin1_version_coverage_reports_country_units_by_version(monkeypatch):
+    from xml.etree.ElementTree import fromstring
+
+    class FakeWFSResponse:
+        def __init__(self, content=None, payload=None):
+            self.content = content
+            self.payload = payload
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self.payload
+
+    capabilities = b"""<WFS_Capabilities xmlns='http://www.opengis.net/wfs/2.0'><FeatureTypeList>
+      <FeatureType><Name>Admin_Units:2023_mg_5k_Global_Admin_1</Name></FeatureType>
+      <FeatureType><Name>Admin_Units:2020_mg_5k_Global_Admin_1</Name></FeatureType>
+      <FeatureType><Name>Admin_Units:2023_mg_5k_Global_Admin_0</Name></FeatureType>
+    </FeatureTypeList></WFS_Capabilities>"""
+    calls = []
+    def fake_get(url, params=None, **kwargs):
+        calls.append(params)
+        if params["request"] == "GetCapabilities":
+            return FakeWFSResponse(content=capabilities)
+        if "2023_mg_5k" in params["typeNames"]:
+            return FakeWFSResponse(payload={"type": "FeatureCollection", "features": []})
+        return FakeWFSResponse(payload={"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"iso": "EGY", "name_1": "Cairo", "id_1": 1}}
+        ]})
+    monkeypatch.setattr(data_sources.requests, "get", fake_get)
+
+    result = data_sources.fetch_map_admin1_version_coverage("EGY", "2023_mg_5k")
+
+    assert result["versions_advertised"] == 2
+    assert result["current_version_result"]["status"] == "no country units"
+    assert result["historical_versions_with_units"][0]["version"] == "2020_mg_5k"
+    assert result["historical_versions_with_units"][0]["units"] == 1
+    assert all("Global_Admin_1" in call.get("typeNames", "") for call in calls[1:])
+
+
+def test_map_admin1_version_coverage_rejects_invalid_country():
+    with pytest.raises(ValueError, match="three-letter ISO3"):
+        data_sources.fetch_map_admin1_version_coverage("EGYPT")
+
+
+def test_map_admin1_version_coverage_reports_wfs_failure(monkeypatch):
+    def fail(*args, **kwargs):
+        raise data_sources.requests.RequestException("offline")
+    monkeypatch.setattr(data_sources.requests, "get", fail)
+    with pytest.raises(data_sources.DataSourceError, match="version catalogue is unavailable"):
+        data_sources.fetch_map_admin1_version_coverage("EGY")
