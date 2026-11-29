@@ -160,3 +160,34 @@ def test_map_admin1_version_coverage_reports_wfs_failure(monkeypatch):
     monkeypatch.setattr(data_sources.requests, "get", fail)
     with pytest.raises(data_sources.DataSourceError, match="version catalogue is unavailable"):
         data_sources.fetch_map_admin1_version_coverage("EGY")
+
+
+def test_map_admin1_feature_detail_checks_identity_and_polygon_geometry():
+    valid = {
+        "type": "Feature",
+        "properties": {"iso": "EGY", "id_1": 7, "name_1": "Cairo", "admn_level": 1},
+        "geometry": {"type": "Polygon", "coordinates": [[[31.0, 29.0], [32.0, 29.0], [32.0, 30.0], [31.0, 29.0]]]},
+    }
+    detail = data_sources._map_admin1_feature_detail(valid, "EGY")
+    assert detail["valid_feature"] is True
+    assert detail["unit_id"] == "7"
+    assert detail["unit_name"] == "Cairo"
+    assert detail["geometry_type"] == "Polygon"
+
+    invalid = {
+        "type": "Feature",
+        "properties": {"iso": "EGY", "id_1": 7, "name_1": "Egypt"},
+        "geometry": {"type": "Point", "coordinates": [31.0, 29.0]},
+    }
+    detail = data_sources._map_admin1_feature_detail(invalid, "EGY")
+    assert detail["valid_feature"] is False
+    assert "missing or non-polygon geometry" in detail["issues"]
+
+
+def test_map_admin1_feature_detail_flags_wrong_country_and_missing_metadata():
+    feature = {"type": "Feature", "properties": {"iso": "SDN"}, "geometry": None}
+    detail = data_sources._map_admin1_feature_detail(feature, "EGY")
+    assert detail["valid_feature"] is False
+    assert "ISO3 does not match requested country" in detail["issues"]
+    assert "missing administrative identifier" in detail["issues"]
+    assert "missing administrative name" in detail["issues"]
