@@ -1002,6 +1002,67 @@ def fetch_map_series(metric: str, version: str, geography_level: str = "admin0",
     return rows
 
 
+def diagnose_map_country_availability(
+    metric: str, version: str, iso3: str, stat: str = "mean"
+) -> dict[str, Any]:
+    """Check whether an ISO3 appears in the unfiltered MAP national series.
+
+    This is an explicit diagnostic fallback, not part of normal data loading.
+    It inspects JSON-stat country dimensions only and never interprets values
+    or missing observations as zero.
+    """
+    if metric not in MAP_METRICS:
+        raise ValueError("Unsupported MAP metric.")
+    if stat not in {"mean", "lci", "uci"}:
+        raise ValueError("Statistic must be mean, lci or uci.")
+    if not version or not version.isdigit():
+        raise ValueError("Select a valid explicit MAP release.")
+    if not isinstance(iso3, str) or len(iso3.strip()) != 3 or not iso3.strip().isalpha():
+        raise ValueError("Provide a valid three-letter ISO3 country code.")
+
+    iso3 = iso3.strip().upper()
+    endpoint = (
+        f"{MAP_BASE}/trends/"
+        f"{'malaria' if MAP_METRICS[metric]['group'] == 'Burden' else 'interventions'}"
+        f"/{metric}/admin0/{stat}"
+    )
+    try:
+        payload = _get_map_json(endpoint, {"version": version})
+    except DataSourceError as exc:
+        raise DataSourceError(
+            f"MAP national coverage diagnostic failed "
+            f"(release={version}, metric={metric}, statistic={stat}): {exc}"
+        ) from exc
+
+    try:
+        iso_dimension = payload["dimension"]["ISO"]["category"]
+        index = iso_dimension["index"]
+    except (TypeError, KeyError):
+        raise DataSourceError(
+            "MAP national coverage diagnostic returned no valid JSON-stat ISO dimension."
+        ) from None
+
+    if isinstance(index, dict):
+        countries = {str(code).strip().upper() for code in index}
+    elif isinstance(index, list):
+        countries = {str(code).strip().upper() for code in index}
+    else:
+        raise DataSourceError(
+            "MAP national coverage diagnostic returned an unsupported ISO category index."
+        )
+
+    return {
+        "release": version,
+        "metric": metric,
+        "statistic": stat,
+        "geography": "admin0",
+        "iso3": iso3,
+        "country_present": iso3 in countries,
+        "country_count": len(countries),
+        "diagnostic_scope": "unfiltered national JSON-stat country dimension",
+    }
+
+
 # MAP high-resolution WMS raster layers. The layer reference is read from the
 # selected release metadata; no layer names or release IDs are guessed.
 MAP_WMS_BASE = "https://data.malariaatlas.org/geoserver"
