@@ -211,7 +211,7 @@ def test_map_admin1_version_coverage_paginates_and_reports_wfs_counts(monkeypatc
     def feature(name):
         return {
             "type": "Feature",
-            "properties": {"iso": "EGY", "id_1": name, "name_1": f"Unit {name}", "admn_level": 1},
+            "properties": {"iso": "EGY", "id_1": name + 1, "name_1": f"Unit {name + 1}", "admn_level": 1},
             "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 29]]]},
         }
 
@@ -445,3 +445,35 @@ def test_map_admin1_wfs_reconciliation_validates_inputs():
         data_sources.fetch_map_admin1_wfs_reconciliation("EGYPT", "202403")
     with pytest.raises(ValueError, match="Sample limit"):
         data_sources.fetch_map_admin1_wfs_reconciliation("EGY", "202403", sample_limit=1000)
+
+
+
+def test_map_admin1_feature_detail_classifies_country_placeholder_as_unusable():
+    feature = {
+        "type": "Feature",
+        "properties": {
+            "iso": "EGY", "admn_level": 1, "name_0": "Egypt",
+            "id_0": 10000845, "code_0": "EGY", "type_0": "Country",
+            "name_1": "Administrative unit not available", "id_1": 0,
+            "code_1": None, "type_1": None, "source": "MAP Admin 2013", "iso2": "EG",
+        },
+        "geometry": None,
+    }
+    detail = data_sources._map_admin1_feature_detail(feature, "EGY")
+    assert detail["iso3"] == "EGY"
+    assert detail["admin_level_verified"] is True
+    assert detail["admin1_identity_usable"] is False
+    assert detail["identity_classification"] == "country-matched placeholder; not a usable admin-1 unit"
+    assert "placeholder administrative identifier (zero)" in detail["issues"]
+    assert "placeholder administrative name" in detail["issues"]
+
+
+def test_map_admin1_feature_detail_accepts_real_admin1_identity():
+    feature = {
+        "type": "Feature",
+        "properties": {"iso": "EGY", "admn_level": 1, "name_0": "Egypt", "name_1": "Cairo", "id_1": 12},
+        "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 29]]]},
+    }
+    detail = data_sources._map_admin1_feature_detail(feature, "EGY")
+    assert detail["admin1_identity_usable"] is True
+    assert detail["identity_classification"] == "usable admin-1 identity"

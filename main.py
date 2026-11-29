@@ -451,6 +451,21 @@ elif nav == "MAP Subnational Intelligence":
                                                 "Sample ISO3 distribution": sample["iso3_sample_counts"],
                                                 "Property keys": sample["property_keys"],
                                             })
+                                            if sample_key == "filtered" and sample.get("feature_identity_diagnostics"):
+                                                identity_rows = sample["feature_identity_diagnostics"]
+                                                unusable = [row for row in identity_rows if not row["admin1_identity_usable"]]
+                                                usable = len(identity_rows) - len(unusable)
+                                                st.caption(
+                                                    f"Identity check for inspected features: {usable} usable admin-1 identity/identities; "
+                                                    f"{len(unusable)} incomplete or placeholder record(s). This is not a national coverage assessment."
+                                                )
+                                                if unusable:
+                                                    st.warning(
+                                                        "At least one country-matched WFS feature is a placeholder or lacks a usable admin-1 identity. "
+                                                        "Do not treat it as an administrative unit or use it to establish subnational coverage."
+                                                    )
+                                                with st.expander("Inspect interpreted country-filtered feature identity"):
+                                                    st.dataframe(pd.DataFrame(identity_rows), use_container_width=True, hide_index=True)
                                             if sample["sample_properties"]:
                                                 with st.expander(f"Inspect {sample['query']} source properties"):
                                                     st.dataframe(pd.DataFrame(sample["sample_properties"]), use_container_width=True, hide_index=True)

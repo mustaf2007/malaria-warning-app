@@ -362,6 +362,19 @@ def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dic
     unit_id = selected["unit_id"]
     name = selected["unit_name"]
     level = selected["admin_level"]
+    # MAP may return a country-matched placeholder in an admin-1 layer.
+    # Such a row is not an administrative unit even when admn_level is 1.
+    placeholder_names = {"administrative unit not available", "not available", "unknown", "n/a", "na", "none"}
+    normalized_name = str(name).strip().casefold() if name is not None else ""
+    placeholder_name = normalized_name in placeholder_names
+    try:
+        identifier_is_zero = unit_id is not None and float(unit_id) == 0
+    except (TypeError, ValueError):
+        identifier_is_zero = False
+    admin1_identity_usable = (
+        level in (1, "1") and unit_id not in (None, "") and not identifier_is_zero
+        and name not in (None, "") and not placeholder_name
+    )
     geometry = feature.get("geometry")
     geometry_type = geometry.get("type") if isinstance(geometry, dict) else None
     coordinates = geometry.get("coordinates") if isinstance(geometry, dict) else None
@@ -412,10 +425,14 @@ def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dic
     issues = []
     if iso3 != target_iso3:
         issues.append("ISO3 does not match requested country or is missing")
-    if unit_id is None:
+    if unit_id is None or unit_id == "":
         issues.append("missing administrative identifier")
-    if name is None:
+    elif identifier_is_zero:
+        issues.append("placeholder administrative identifier (zero)")
+    if name is None or name == "":
         issues.append("missing administrative name")
+    elif placeholder_name:
+        issues.append("placeholder administrative name")
     if level not in (None, "", 1, "1"):
         issues.append("feature is not identified as admin-1")
     if geometry_type not in ("Polygon", "MultiPolygon"):
@@ -449,6 +466,13 @@ def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dic
         "unit_name": str(name) if name is not None else None,
         "admin_level": str(level) if level is not None else None,
         "admin_level_verified": level in (1, "1"),
+        "admin1_identity_usable": admin1_identity_usable,
+        "identity_classification": (
+            "usable admin-1 identity" if admin1_identity_usable else
+            "country-matched placeholder; not a usable admin-1 unit"
+            if placeholder_name or identifier_is_zero else
+            "admin-1 identity incomplete or unverified"
+        ),
         "admin_level_note": None if level in (1, "1") else (
             "admin-level property not supplied; WFS feature type is admin-1"
             if level in (None, "") else "admin-level property is not admin-1"
@@ -736,6 +760,9 @@ def fetch_map_admin1_wfs_reconciliation(country_iso3: str, boundary_version: str
                 {str(k): (v if isinstance(v, (str, int, float, bool)) or v is None else str(v)[:160]) for k, v in props.items()}
                 for props in properties[:10]
             ],
+            "feature_identity_diagnostics": [
+                _map_admin1_feature_detail(feature, target) for feature in features[:10]
+            ],
         }
 
     common = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": feature_type,
@@ -759,7 +786,8 @@ def fetch_map_admin1_wfs_reconciliation(country_iso3: str, boundary_version: str
         "filtered": filtered, "unfiltered": unfiltered, "mapping_note": mapping_note,
         "interpretation_note": (
             "Samples are bounded diagnostics, not a complete catalogue or proof of national coverage. "
-            "A sample with no target-country features cannot establish that the country is absent from the full layer."
+            "A sample with no target-country features cannot establish that the country is absent from the full layer. "
+            "Country-matched placeholder rows, zero identifiers, and unavailable unit names are not usable admin-1 units."
         ),
     }
 
