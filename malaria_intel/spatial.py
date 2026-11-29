@@ -235,12 +235,29 @@ def join_admin1_estimates_to_geojson(
         joined["admin1_name"] = names_by_id[unit_id]
         rows.append(joined)
 
+    matched_boundary_names = {feature_name_key(feature) for feature in features}
+    unmatched_boundary_names = sorted(
+        str((feature.get("properties") or {}).get("shapeName")
+            or (feature.get("properties") or {}).get("shapeNameAlt")
+            or (feature.get("properties") or {}).get("name")
+            or (feature.get("properties") or {}).get("NAME_1")
+            or (feature.get("properties") or {}).get("ADM1_EN")
+            or (feature.get("properties") or {}).get("admin1Name")
+            or "Unnamed boundary")
+        for feature in source_features
+        if feature_name_key(feature) and feature_name_key(feature) not in matched_boundary_names
+    )
+    total_map_units = len(names_by_id)
     return {
         "geojson": {"type": "FeatureCollection", "features": features},
         "rows": rows,
         "matched_units": len(matched_ids),
-        "total_map_units": len(names_by_id),
+        "total_map_units": total_map_units,
+        "map_unit_match_pct": (100.0 * len(matched_ids) / total_map_units) if total_map_units else 0.0,
         "unmatched_map_names": sorted(names_by_id[x] for x in set(names_by_id) - matched_ids),
+        "unmatched_boundary_names": unmatched_boundary_names,
+        "total_boundary_units": len(source_features),
+        "boundary_unit_match_pct": (100.0 * len(matched_boundary_names) / len(source_features)) if source_features else 0.0,
     }
 
 
