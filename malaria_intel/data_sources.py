@@ -341,29 +341,108 @@ def fetch_map_releases() -> list[dict[str, Any]]:
 
 
 def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dict[str, Any]:
-    """Describe one WFS feature without treating presence as proof of coverage."""
+    """Inspect MAP feature attributes and polygon structure without claiming coverage."""
+    import json
+    import math
+
     props = feature.get("properties")
     if not isinstance(props, dict):
         props = {}
-    iso3 = str(next((props.get(key) for key in ("iso", "iso3", "ISO3", "ISO") if props.get(key) not in (None, "")), "")).strip().upper()
-    unit_id = next((props.get(key) for key in ("id_1", "id", "ID", "admin1_id") if props.get(key) not in (None, "")), None)
-    name = next((props.get(key) for key in ("name_1", "name", "NAME_1", "admin1_name") if props.get(key) not in (None, "")), None)
-    level = next((props.get(key) for key in ("admn_level", "admin_level", "level") if props.get(key) not in (None, "")), None)
+    aliases = {
+        "iso3": ("iso", "iso3", "ISO3", "ISO"),
+        "unit_id": ("id_1", "id", "ID", "admin1_id", "admin1Id", "gaul_code"),
+        "unit_name": ("name_1", "name", "NAME_1", "admin1_name", "admin1Name"),
+        "admin_level": ("admn_level", "admin_level", "level"),
+    }
+    selected = {
+        key: next((props.get(alias) for alias in keys if props.get(alias) not in (None, "")), None)
+        for key, keys in aliases.items()
+    }
+    iso3 = str(selected["iso3"] or "").strip().upper()
+    unit_id = selected["unit_id"]
+    name = selected["unit_name"]
+    level = selected["admin_level"]
     geometry = feature.get("geometry")
     geometry_type = geometry.get("type") if isinstance(geometry, dict) else None
     coordinates = geometry.get("coordinates") if isinstance(geometry, dict) else None
-    has_coordinates = isinstance(coordinates, list) and bool(coordinates)
+
+    positions = []
+    def collect_positions(value):
+        if isinstance(value, (list, tuple)):
+            if len(value) >= 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value[:2]):
+                positions.append(value)
+                return
+            for child in value:
+                collect_positions(child)
+    collect_positions(coordinates)
+
+    finite_positions = [
+        point for point in positions
+        if all(math.isfinite(float(v)) for v in point[:2])
+    ]
+    coordinate_values_valid = len(finite_positions) == len(positions) and bool(positions)
+    coordinates_in_wgs84_range = bool(finite_positions) and all(
+        -180 <= float(point[0]) <= 180 and -90 <= float(point[1]) <= 90
+        for point in finite_positions
+    )
+    polygon_rings = []
+    def collect_rings(value, depth=0):
+        if not isinstance(value, (list, tuple)):
+            return
+        if value and all(
+            isinstance(point, (list, tuple)) and len(point) >= 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in point[:2])
+            for point in value
+        ):
+            polygon_rings.append(value)
+            return
+        for child in value:
+            collect_rings(child, depth + 1)
+    if geometry_type in ("Polygon", "MultiPolygon"):
+        collect_rings(coordinates)
+
+    ring_checks = []
+    for ring in polygon_rings:
+        distinct = {(float(p[0]), float(p[1])) for p in ring if len(p) >= 2}
+        closed = len(ring) >= 4 and list(ring[0][:2]) == list(ring[-1][:2])
+        ring_checks.append({"closed": closed, "minimum_positions": len(ring) >= 4, "distinct_vertices": len(distinct) >= 3})
+    polygon_structure_valid = bool(ring_checks) and all(
+        item["closed"] and item["minimum_positions"] and item["distinct_vertices"] for item in ring_checks
+    )
     issues = []
     if iso3 != target_iso3:
-        issues.append("ISO3 does not match requested country")
+        issues.append("ISO3 does not match requested country or is missing")
     if unit_id is None:
         issues.append("missing administrative identifier")
     if name is None:
         issues.append("missing administrative name")
     if level not in (None, "", 1, "1"):
         issues.append("feature is not identified as admin-1")
-    if geometry_type not in ("Polygon", "MultiPolygon") or not has_coordinates:
+    if geometry_type not in ("Polygon", "MultiPolygon"):
         issues.append("missing or non-polygon geometry")
+    if not coordinate_values_valid:
+        issues.append("coordinates missing, malformed, or non-finite")
+    if coordinate_values_valid and not coordinates_in_wgs84_range:
+        issues.append("coordinates fall outside longitude/latitude ranges")
+    if geometry_type in ("Polygon", "MultiPolygon") and not polygon_structure_valid:
+        issues.append("polygon rings are not demonstrably closed with at least four positions and three distinct vertices")
+
+    # Retain actual source properties in a compact, inspectable representation.
+    safe_properties = {}
+    for key, value in props.items():
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            safe_properties[str(key)] = value
+        else:
+            safe_properties[str(key)] = str(value)[:240]
+    properties_preview = json.dumps(safe_properties, ensure_ascii=False, sort_keys=True)[:3000]
+    bbox = None
+    if finite_positions:
+        bbox = [
+            min(float(point[0]) for point in finite_positions),
+            min(float(point[1]) for point in finite_positions),
+            max(float(point[0]) for point in finite_positions),
+            max(float(point[1]) for point in finite_positions),
+        ]
     return {
         "iso3": iso3 or None,
         "unit_id": str(unit_id) if unit_id is not None else None,
@@ -374,8 +453,16 @@ def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dic
             "admin-level property not supplied; WFS feature type is admin-1"
             if level in (None, "") else "admin-level property is not admin-1"
         ),
+        "source_property_keys": ", ".join(sorted(str(key) for key in props)),
+        "source_properties_preview": properties_preview,
         "geometry_type": geometry_type,
-        "geometry_present": bool(has_coordinates),
+        "geometry_present": bool(coordinates),
+        "coordinate_positions": len(positions),
+        "finite_coordinates": coordinate_values_valid,
+        "coordinates_in_lon_lat_range": coordinates_in_wgs84_range,
+        "polygon_ring_count": len(polygon_rings),
+        "polygon_rings_valid": polygon_structure_valid if geometry_type in ("Polygon", "MultiPolygon") else False,
+        "geometry_bbox_lon_lat": json.dumps(bbox) if bbox is not None else None,
         "valid_feature": not issues,
         "issues": "; ".join(issues) if issues else None,
     }

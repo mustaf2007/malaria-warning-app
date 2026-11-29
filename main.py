@@ -415,6 +415,11 @@ elif nav == "MAP Subnational Intelligence":
                                     ]
                                     if detailed_features:
                                         with st.expander("Inspect returned admin-1 feature records"):
+                                            st.caption(
+                                                "Raw source properties are preserved in the preview. Geometry checks inspect coordinate "
+                                                "structure, finite values, longitude/latitude ranges and polygon-ring closure. "
+                                                "These checks do not prove topology validity, correct national extent, or full country coverage."
+                                            )
                                             st.dataframe(pd.DataFrame(detailed_features), use_container_width=True, hide_index=True)
                                     st.info(audit["warning"])
                                 audit_error = st.session_state.get("map_admin1_version_audit_error")

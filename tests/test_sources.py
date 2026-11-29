@@ -212,7 +212,7 @@ def test_map_admin1_version_coverage_paginates_and_reports_wfs_counts(monkeypatc
         return {
             "type": "Feature",
             "properties": {"iso": "EGY", "id_1": name, "name_1": f"Unit {name}", "admn_level": 1},
-            "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [31, 29]]]},
+            "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 29]]]},
         }
 
     def fake_get(url, params=None, **kwargs):
@@ -265,7 +265,7 @@ def test_map_admin1_version_coverage_flags_incomplete_wfs_result(monkeypatch):
             "features": [{
                 "type": "Feature",
                 "properties": {"iso": "EGY", "id_1": 1, "name_1": "Unit 1"},
-                "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [31, 29]]]},
+                "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 29]]]},
             }],
         })
 
@@ -310,7 +310,7 @@ def test_map_admin1_version_coverage_falls_back_when_geo_server_rejects_paging(m
         feature = {
             "type": "Feature",
             "properties": {"iso": "EGY", "id_1": 1, "name_1": "Test governorate", "admn_level": 1},
-            "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [31, 29]]]},
+            "geometry": {"type": "Polygon", "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 29]]]},
         }
         return FakeResponse(payload={
             "type": "FeatureCollection", "numberMatched": 1, "numberReturned": 1,
@@ -359,3 +359,48 @@ def test_map_admin1_version_coverage_exposes_http_error_body(monkeypatch):
 
     assert row["status"] == "unavailable"
     assert "Invalid parameter: startIndex" in row["error"]
+
+
+def test_map_admin1_feature_detail_exposes_raw_schema_and_geometry_checks():
+    feature = {
+        "type": "Feature",
+        "properties": {
+            "iso3": "EGY", "admin1Id": 7, "admin1Name": "Example governorate",
+            "custom_source_field": "preserved",
+        },
+        "geometry": {
+            "type": "MultiPolygon",
+            "coordinates": [[[[31, 29], [32, 29], [32, 30], [31, 29]]]],
+        },
+    }
+
+    detail = data_sources._map_admin1_feature_detail(feature, "EGY")
+
+    assert detail["unit_id"] == "7"
+    assert detail["unit_name"] == "Example governorate"
+    assert "custom_source_field" in detail["source_property_keys"]
+    assert '"custom_source_field": "preserved"' in detail["source_properties_preview"]
+    assert detail["geometry_type"] == "MultiPolygon"
+    assert detail["coordinate_positions"] == 4
+    assert detail["finite_coordinates"] is True
+    assert detail["coordinates_in_lon_lat_range"] is True
+    assert detail["polygon_ring_count"] == 1
+    assert detail["polygon_rings_valid"] is True
+    assert detail["valid_feature"] is True
+
+
+def test_map_admin1_feature_detail_rejects_open_or_out_of_range_polygon():
+    feature = {
+        "type": "Feature",
+        "properties": {"iso": "EGY", "id_1": 1, "name_1": "Example"},
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[31, 29], [32, 29], [32, 30], [31, 31]]],
+        },
+    }
+
+    detail = data_sources._map_admin1_feature_detail(feature, "EGY")
+
+    assert detail["polygon_rings_valid"] is False
+    assert detail["valid_feature"] is False
+    assert "polygon rings" in detail["issues"]
