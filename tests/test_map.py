@@ -398,3 +398,61 @@ def test_map_trends_success_uses_jsonstat_and_selected_filter(monkeypatch):
     assert "/malaria/Pf_incidence-count/admin1/mean" in captured["url"]
     assert captured["params"] == {"version": "202608", "adminUnitId": "103"}
     assert len(rows) == 4
+
+
+def test_map_country_availability_diagnostic_detects_country(monkeypatch):
+    payload = {
+        "dimension": {
+            "ISO": {"category": {"index": {"NGA": 0, "SOM": 1}}},
+            "Year": {"category": {"index": {"2024": 0}}},
+        },
+        "value": [1, 2],
+    }
+    captured = {}
+    def fake_get(url, params=None):
+        captured["url"] = url
+        captured["params"] = params
+        return payload
+    monkeypatch.setattr(data_sources, "_get_map_json", fake_get)
+
+    result = data_sources.diagnose_map_country_availability(
+        "Pf_incidence-count", "202608", "som"
+    )
+
+    assert result["country_present"] is True
+    assert result["country_count"] == 2
+    assert result["iso3"] == "SOM"
+    assert captured["params"] == {"version": "202608"}
+    assert "/malaria/Pf_incidence-count/admin0/mean" in captured["url"]
+
+
+def test_map_country_availability_diagnostic_reports_absent_country(monkeypatch):
+    payload = {
+        "dimension": {"ISO": {"category": {"index": ["NGA", "SOM"]}}},
+        "value": [1, 2],
+    }
+    monkeypatch.setattr(data_sources, "_get_map_json", lambda *args, **kwargs: payload)
+    result = data_sources.diagnose_map_country_availability(
+        "Pf_incidence-count", "202608", "EGY"
+    )
+    assert result["country_present"] is False
+    assert result["iso3"] == "EGY"
+
+
+def test_map_country_availability_diagnostic_rejects_bad_dimension(monkeypatch):
+    monkeypatch.setattr(data_sources, "_get_map_json", lambda *args, **kwargs: {
+        "dimension": {"Year": {"category": {"index": ["2024"]}}},
+        "value": [1],
+    })
+    with pytest.raises(data_sources.DataSourceError, match="no valid JSON-stat ISO dimension"):
+        data_sources.diagnose_map_country_availability(
+            "Pf_incidence-count", "202608", "EGY"
+        )
+
+
+@pytest.mark.parametrize("iso3", ["EG", "123", "", None])
+def test_map_country_availability_diagnostic_validates_iso3(iso3):
+    with pytest.raises(ValueError, match="three-letter ISO3"):
+        data_sources.diagnose_map_country_availability(
+            "Pf_incidence-count", "202608", iso3
+        )
