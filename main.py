@@ -403,7 +403,19 @@ elif nav == "MAP Subnational Intelligence":
                                         f"Checked {audit['versions_checked']} of {audit['versions_advertised']} "
                                         "MAP-published admin-1 boundary versions."
                                     )
-                                    st.dataframe(pd.DataFrame(audit["results"]), use_container_width=True, hide_index=True)
+                                    summary_rows = [
+                                        {key: value for key, value in item.items() if key != "feature_details"}
+                                        for item in audit["results"]
+                                    ]
+                                    st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+                                    detailed_features = [
+                                        {"Boundary version": item["version"], **feature}
+                                        for item in audit["results"]
+                                        for feature in item.get("feature_details", [])
+                                    ]
+                                    if detailed_features:
+                                        with st.expander("Inspect returned admin-1 feature records"):
+                                            st.dataframe(pd.DataFrame(detailed_features), use_container_width=True, hide_index=True)
                                     st.info(audit["warning"])
                                 audit_error = st.session_state.get("map_admin1_version_audit_error")
                                 if audit_error:
