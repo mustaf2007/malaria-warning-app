@@ -411,15 +411,15 @@ def _map_admin1_feature_detail(feature: dict[str, Any], target_iso3: str) -> dic
     )
     issues = []
     if iso3 != target_iso3:
-        issues.append("ISO3 missing or does not match requested country")
+        issues.append("ISO3 does not match requested country or is missing")
     if unit_id is None:
-        issues.append("administrative identifier missing or unrecognized")
+        issues.append("missing administrative identifier")
     if name is None:
-        issues.append("administrative name missing or unrecognized")
+        issues.append("missing administrative name")
     if level not in (None, "", 1, "1"):
         issues.append("feature is not identified as admin-1")
     if geometry_type not in ("Polygon", "MultiPolygon"):
-        issues.append("geometry is not Polygon or MultiPolygon")
+        issues.append("missing or non-polygon geometry")
     if not coordinate_values_valid:
         issues.append("coordinates missing, malformed, or non-finite")
     if coordinate_values_valid and not coordinates_in_wgs84_range:
