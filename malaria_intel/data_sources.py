@@ -32,6 +32,31 @@ def _get_json(url: str, params: dict[str, Any] | None = None) -> Any:
 
 
 
+def _get_map_json(url: str, params: dict[str, Any] | None = None) -> Any:
+    """Fetch MAP JSON while retaining bounded upstream HTTP diagnostics."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    last_error = None
+    for attempt in range(3):
+        try:
+            response = requests.get(url, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
+            response.raise_for_status()
+            return response.json()
+        except requests.HTTPError as exc:
+            response = getattr(exc, "response", None)
+            status = getattr(response, "status_code", None)
+            body = " ".join(str(getattr(response, "text", "") or "").split())[:800]
+            detail = f"HTTP {status}" if status is not None else str(exc)
+            if body:
+                detail = f"{detail}: {body}"
+            last_error = detail
+        except (requests.RequestException, ValueError) as exc:
+            last_error = str(exc)
+        if attempt < 2:
+            time.sleep(0.6 * (attempt + 1))
+    raise DataSourceError(f"Unable to retrieve MAP Trends data: {last_error}")
+
+
+
 def _get_odata_rows(url: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Read WHO OData pages safely; reject malformed, off-host, or truncated results."""
     expected_host = urlsplit(WHO_GHO_BASE).hostname
