@@ -674,7 +674,7 @@ def fetch_map_admin1_version_coverage(country_iso3: str, current_version: str | 
 
 
 def fetch_map_admin1_wfs_reconciliation(country_iso3: str, boundary_version: str, sample_limit: int = 100) -> dict[str, Any]:
-    """Compare filtered and unfiltered MAP WFS samples without changing production geography."""
+    """Compare bounded WFS samples using an actually advertised MAP admin-1 feature type."""
     if not isinstance(country_iso3, str) or len(country_iso3) != 3 or not country_iso3.isalpha():
         raise ValueError("Country must be a three-letter ISO3 code.")
     if not isinstance(boundary_version, str) or not boundary_version or not all(ch.isalnum() or ch in "._-" for ch in boundary_version):
@@ -683,8 +683,23 @@ def fetch_map_admin1_wfs_reconciliation(country_iso3: str, boundary_version: str
         raise ValueError("Sample limit must be between 1 and 250.")
     target = country_iso3.upper()
     base_url = "https://data.malariaatlas.org/geoserver/Admin_Units/ows"
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    type_name = f"Admin_Units:{boundary_version}_Global_Admin_1"
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/xml, application/json"}
+    try:
+        capabilities = requests.get(base_url, params={"service": "WFS", "version": "2.0.0", "request": "GetCapabilities"}, headers=headers, timeout=REQUEST_TIMEOUT)
+        capabilities.raise_for_status()
+        root = ET.fromstring(capabilities.content)
+    except (requests.RequestException, ET.ParseError) as exc:
+        raise DataSourceError(f"MAP WFS capabilities could not be read: {exc}") from exc
+    feature_names = sorted({
+        element.text.strip() for element in root.iter()
+        if element.tag.rsplit("}", 1)[-1] == "Name" and element.text
+        and element.text.strip().startswith("Admin_Units:")
+        and element.text.strip().endswith("_Global_Admin_1")
+    }, reverse=True)
+    if not feature_names:
+        raise DataSourceError("MAP WFS capabilities did not advertise any admin-1 feature types.")
+    feature_type = feature_names[0]
+    advertised_versions = [name.split(":", 1)[1].removesuffix("_Global_Admin_1") for name in feature_names]
 
     def read_sample(label: str, params: dict[str, Any]) -> dict[str, Any]:
         response = requests.get(base_url, params=params, headers=headers, timeout=REQUEST_TIMEOUT)
@@ -715,38 +730,38 @@ def fetch_map_admin1_wfs_reconciliation(country_iso3: str, boundary_version: str
         except (TypeError, ValueError):
             returned = len(features)
         return {
-            "query": label, "features_received": len(features),
-            "number_returned": returned, "number_matched": matched,
-            "property_keys": sorted(keys), "iso3_sample_counts": counts,
+            "query": label, "features_received": len(features), "number_returned": returned,
+            "number_matched": matched, "property_keys": sorted(keys), "iso3_sample_counts": counts,
             "sample_properties": [
-                {str(k): (v if isinstance(v, (str, int, float, bool)) or v is None else str(v)[:160])
-                 for k, v in props.items()}
+                {str(k): (v if isinstance(v, (str, int, float, bool)) or v is None else str(v)[:160]) for k, v in props.items()}
                 for props in properties[:10]
             ],
         }
 
-    common = {
-        "service": "WFS", "version": "2.0.0", "request": "GetFeature",
-        "typeNames": type_name, "outputFormat": "application/json", "count": sample_limit,
-    }
+    common = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": feature_type,
+              "outputFormat": "application/json", "count": sample_limit}
     try:
         filtered = read_sample("country-filtered (iso)", {**common, "CQL_FILTER": f"iso='{target}'"})
         unfiltered = read_sample("unfiltered layer sample", common)
     except (requests.RequestException, ValueError) as exc:
         response = getattr(exc, "response", None)
         body = (getattr(response, "text", "") or "")[:1000]
-        raise DataSourceError(f"MAP WFS reconciliation request failed: {exc}" + (f" | WFS response: {body}" if body else "")) from exc
-
+        raise DataSourceError(f"MAP WFS reconciliation request failed for {feature_type}: {exc}" + (f" | WFS response: {body}" if body else "")) from exc
+    mapping_note = (
+        f"The selected release boundary identifier '{boundary_version}' is not an advertised WFS feature-type version. "
+        f"The audit therefore uses the latest advertised admin-1 feature type, '{feature_type}', for diagnosis only."
+        if boundary_version not in advertised_versions else
+        f"The selected boundary identifier maps to the advertised WFS feature type '{feature_type}'."
+    )
     return {
-        "country_iso3": target, "boundary_version": boundary_version,
-        "feature_type": type_name, "sample_limit": sample_limit,
-        "filtered": filtered, "unfiltered": unfiltered,
+        "country_iso3": target, "boundary_version": boundary_version, "feature_type": feature_type,
+        "advertised_feature_types": feature_names, "sample_limit": sample_limit,
+        "filtered": filtered, "unfiltered": unfiltered, "mapping_note": mapping_note,
         "interpretation_note": (
             "Samples are bounded diagnostics, not a complete catalogue or proof of national coverage. "
             "A sample with no target-country features cannot establish that the country is absent from the full layer."
         ),
     }
-
 
 def fetch_map_admin1(country_iso3: str, admin_version: str, diagnostics: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Resolve admin-1 IDs across MAP catalogue attribute schemas.
